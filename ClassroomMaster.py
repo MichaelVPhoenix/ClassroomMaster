@@ -1682,6 +1682,7 @@ class ImportClassDialog(QDialog):
         self.setMinimumSize(500, 400)
         self.parser = None
         self.selected_class = None
+        self.import_mode = 'single'  # Add this line
         self.setup_ui()
 
     def setup_ui(self):
@@ -1740,6 +1741,16 @@ class ImportClassDialog(QDialog):
         self.import_btn.setEnabled(False)
         self.import_btn.clicked.connect(self.accept)
         button_layout.addWidget(self.import_btn)
+
+        import_all_layout = QHBoxLayout()
+
+        self.import_all_btn = QPushButton("Import All Classes")
+        self.import_all_btn.setEnabled(False)
+        self.import_all_btn.clicked.connect(self.import_all_classes)
+        import_all_layout.addWidget(self.import_all_btn)
+
+        import_all_layout.addStretch()
+        button_layout.insertLayout(0, import_all_layout)
 
         cancel_btn = QPushButton("Cancel")
         cancel_btn.clicked.connect(self.reject)
@@ -1835,6 +1846,56 @@ class ImportClassDialog(QDialog):
         rows, cols = self.parser.calculate_optimal_grid_size(student_count)
 
         return {
+            'class_name': self.selected_class,
+            'class_data': class_data,
+            'rows': rows,
+            'cols': cols
+        }
+
+    def import_all_classes(self):
+        """Handle importing all classes"""
+        self.import_mode = 'all'
+        self.accept()
+
+    def populate_class_list(self):
+        """Populate the class list with found classes"""
+        self.class_list.clear()
+
+        if self.parser:
+            for class_name in self.parser.get_class_names():
+                class_data = self.parser.get_class_data(class_name)
+                student_count = len(class_data["students"])
+
+                item_text = f"{class_name} ({student_count} students)"
+                item = QListWidgetItem(item_text)
+                item.setData(Qt.UserRole, class_name)
+                self.class_list.addItem(item)
+
+            # Enable import all button if we have classes
+            self.import_all_btn.setEnabled(len(self.parser.get_class_names()) > 0)
+
+    def get_import_data(self):
+        """Get the data needed for import"""
+        if not self.parser:
+            return None
+
+        # Check if we're importing all classes
+        if hasattr(self, 'import_mode') and self.import_mode == 'all':
+            return {
+                'import_all': True,
+                'parser': self.parser
+            }
+
+        # Original single class import logic
+        if not self.selected_class:
+            return None
+
+        class_data = self.parser.get_class_data(self.selected_class)
+        student_count = len(class_data["students"])
+        rows, cols = self.parser.calculate_optimal_grid_size(student_count)
+
+        return {
+            'import_all': False,
             'class_name': self.selected_class,
             'class_data': class_data,
             'rows': rows,
@@ -2669,63 +2730,12 @@ class MainWindow(QMainWindow):
                     QMessageBox.warning(self, "Warning", "No class data to import.")
                     return
 
-                class_name = import_data['class_name']
-                class_data = import_data['class_data']
-                rows = import_data['rows']
-                cols = import_data['cols']
-
-                # Check if class already exists/is open
-                existing_classes = [self.tab_widget.tabText(i) for i in range(self.tab_widget.count())]
-                if class_name in existing_classes:
-                    reply = QMessageBox.question(
-                        self, "Class Exists",
-                        f"Class '{class_name}' is already open. Do you want to replace it?",
-                        QMessageBox.Yes | QMessageBox.No,
-                        QMessageBox.No
-                    )
-                    if reply == QMessageBox.No:
-                        return
-                    else:
-                        # Close existing tab
-                        for i in range(self.tab_widget.count()):
-                            if self.tab_widget.tabText(i) == class_name:
-                                self.tab_widget.removeTab(i)
-                                break
-
-                # Create new class tab
-                class_tab = ClassTab(class_name)
-                class_tab.rows = rows
-                class_tab.cols = cols
-
-                # Update spinboxes and create grid
-                if hasattr(class_tab, 'rows_spinbox') and hasattr(class_tab, 'cols_spinbox'):
-                    class_tab.rows_spinbox.setValue(rows)
-                    class_tab.cols_spinbox.setValue(cols)
-                    class_tab.create_grid()
-
-                # Import students
-                self._import_students_from_data(class_tab, class_data)
-
-                # Add tab and switch to it
-                tab_index = self.tab_widget.addTab(class_tab, class_name)
-                self.tab_widget.setCurrentIndex(tab_index)
-
-                # Save the class
-                class_tab.save_class_data()
-                self.save_class_list()
-
-                # Refresh welcome tab
-                self.welcome_tab.refresh_recent_classes()
-
-                # Show success message
-                student_count = len(class_data['students'])
-                QMessageBox.information(
-                    self, "Import Successful",
-                    f"Successfully imported class '{class_name}' with {student_count} students.\n"
-                    f"Grid size: {rows} rows × {cols} columns"
-                )
-
-                self.statusBar().showMessage(f"Imported class: {class_name} ({student_count} students)")
+                # Check if importing all classes
+                if import_data.get('import_all', False):
+                    self._import_all_classes(import_data['parser'])
+                else:
+                    # Original single class import
+                    self._import_single_class(import_data)
 
         except ImportError:
             QMessageBox.critical(
@@ -2735,6 +2745,165 @@ class MainWindow(QMainWindow):
             )
         except Exception as e:
             QMessageBox.critical(self, "Import Error", f"Failed to import class:\n{str(e)}")
+
+    def _import_single_class(self, import_data):
+        """Import a single class (original logic moved here)"""
+        class_name = import_data['class_name']
+        class_data = import_data['class_data']
+        rows = import_data['rows']
+        cols = import_data['cols']
+
+        # Check if class already exists (use the updated logic from Issue 1)
+        existing_classes = [self.tab_widget.tabText(i) for i in range(self.tab_widget.count())]
+
+        # Also check saved classes on disk
+        classes_dir = "classes"
+        saved_classes = []
+        if os.path.exists(classes_dir):
+            class_list_file = os.path.join(classes_dir, "class_list.csv")
+            if os.path.exists(class_list_file):
+                try:
+                    with open(class_list_file, 'r', newline='', encoding='utf-8') as f:
+                        reader = csv.DictReader(f)
+                        for row in reader:
+                            saved_class_name = row.get('class_name', '')
+                            folder_name = row.get('folder_name', saved_class_name)
+                            if saved_class_name and os.path.exists(os.path.join(classes_dir, folder_name)):
+                                saved_classes.append(saved_class_name)
+                except:
+                    pass
+
+        # Check if class exists
+        class_exists_in_tabs = class_name in existing_classes
+        class_exists_on_disk = class_name in saved_classes
+
+        if class_exists_in_tabs or class_exists_on_disk:
+            if class_exists_on_disk and not class_exists_in_tabs:
+                reply = QMessageBox.question(
+                    self, "Class Already Exists",
+                    f"Class '{class_name}' already exists on disk.\n\n"
+                    f"Do you want to replace the existing class data?\n\n"
+                    f"Warning: This will permanently delete the existing class data.",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No
+                )
+                if reply == QMessageBox.No:
+                    return
+            elif class_exists_in_tabs:
+                reply = QMessageBox.question(
+                    self, "Class Already Open",
+                    f"Class '{class_name}' is currently open.\n\n"
+                    f"Do you want to replace it with imported data?\n\n"
+                    f"Warning: This will close the current tab and replace all data.",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No
+                )
+                if reply == QMessageBox.No:
+                    return
+                else:
+                    # Close existing tab
+                    for i in range(self.tab_widget.count()):
+                        if self.tab_widget.tabText(i) == class_name:
+                            self.tab_widget.removeTab(i)
+                            break
+
+        # Create and import the class
+        self._create_imported_class(class_name, class_data, rows, cols)
+
+    def _import_all_classes(self, parser):
+        """Import all classes from the parser"""
+        class_names = parser.get_class_names()
+
+        if not class_names:
+            QMessageBox.warning(self, "Warning", "No classes found to import.")
+            return
+
+        # Show confirmation dialog
+        reply = QMessageBox.question(
+            self, "Import All Classes",
+            f"This will import {len(class_names)} classes:\n\n" +
+            "\n".join([f"• {name}" for name in class_names[:10]]) +
+            (f"\n... and {len(class_names) - 10} more" if len(class_names) > 10 else "") +
+            f"\n\nAny existing classes with the same names will be replaced.\n\n"
+            f"Continue with import?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
+        )
+
+        if reply == QMessageBox.No:
+            return
+
+        # Import each class
+        imported_count = 0
+        failed_imports = []
+
+        for class_name in class_names:
+            try:
+                class_data = parser.get_class_data(class_name)
+                student_count = len(class_data["students"])
+                rows, cols = parser.calculate_optimal_grid_size(student_count)
+
+                # Close existing tab if open
+                for i in range(self.tab_widget.count()):
+                    if self.tab_widget.tabText(i) == class_name:
+                        self.tab_widget.removeTab(i)
+                        break
+
+                # Create the class
+                self._create_imported_class(class_name, class_data, rows, cols, show_success=False)
+                imported_count += 1
+
+            except Exception as e:
+                failed_imports.append(f"{class_name}: {str(e)}")
+
+        # Show results
+        message = f"Successfully imported {imported_count} classes."
+        if failed_imports:
+            message += f"\n\nFailed to import {len(failed_imports)} classes:\n"
+            message += "\n".join(failed_imports[:5])
+            if len(failed_imports) > 5:
+                message += f"\n... and {len(failed_imports) - 5} more"
+
+        QMessageBox.information(self, "Import Complete", message)
+
+        self.statusBar().showMessage(f"Imported {imported_count} classes")
+        self.welcome_tab.refresh_recent_classes()
+
+    def _create_imported_class(self, class_name, class_data, rows, cols, show_success=True):
+        """Helper method to create an imported class"""
+        # Create new class tab
+        class_tab = ClassTab(class_name)
+        class_tab.rows = rows
+        class_tab.cols = cols
+
+        # Update spinboxes and create grid
+        if hasattr(class_tab, 'rows_spinbox') and hasattr(class_tab, 'cols_spinbox'):
+            class_tab.rows_spinbox.setValue(rows)
+            class_tab.cols_spinbox.setValue(cols)
+            class_tab.create_grid()
+
+        # Import students
+        self._import_students_from_data(class_tab, class_data)
+
+        # Add tab and switch to it
+        tab_index = self.tab_widget.addTab(class_tab, class_name)
+        self.tab_widget.setCurrentIndex(tab_index)
+
+        # Save the class
+        class_tab.save_class_data()
+        self.save_class_list()
+
+        if show_success:
+            # Show success message
+            student_count = len(class_data['students'])
+            QMessageBox.information(
+                self, "Import Successful",
+                f"Successfully imported class '{class_name}' with {student_count} students.\n"
+                f"Grid size: {rows} rows × {cols} columns"
+            )
+
+            self.statusBar().showMessage(f"Imported class: {class_name} ({student_count} students)")
+            self.welcome_tab.refresh_recent_classes()
 
     def _import_students_from_data(self, class_tab, class_data):
         """Import students from parsed class data"""
