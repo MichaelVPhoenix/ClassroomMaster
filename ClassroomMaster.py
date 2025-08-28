@@ -2,6 +2,7 @@ import logging
 import sys
 import os
 from pathlib import Path
+from HelpDialog import HelpDialog
 
 # Add this with the other imports at the top
 try:
@@ -67,9 +68,9 @@ from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                              QHBoxLayout, QGridLayout, QTabWidget, QPushButton,
                              QLabel, QLineEdit, QSpinBox, QDialog, QDialogButtonBox,
                              QFileDialog, QMessageBox, QListWidget, QListWidgetItem,
-                             QFrame, QScrollArea, QTextEdit, QComboBox, QGroupBox,
+                             QFrame, QScrollArea, QGroupBox,
                              QSplitter, QMenu, QAction)
-from PyQt5.QtCore import Qt, QMimeData, pyqtSignal, QSize, QRect
+from PyQt5.QtCore import Qt, pyqtSignal, QRect
 from PyQt5.QtGui import QPixmap, QFont, QDragEnterEvent, QDropEvent, QPainter
 from PyQt5.QtPrintSupport import QPrinter
 from PyQt5.QtWidgets import QSizePolicy
@@ -1840,6 +1841,7 @@ class ImportClassDialog(QDialog):
             'cols': cols
         }
 
+
 class WelcomeTab(QWidget):
     def __init__(self, main_window, parent=None):
         super().__init__(parent)
@@ -2326,12 +2328,21 @@ class MainWindow(QMainWindow):
 
         file_menu.addSeparator()
 
+        help_menu = menubar.addMenu('Help')
+
+        user_guide_action = QAction('User Guide', self)
+        user_guide_action.setShortcut('F1')
+        user_guide_action.triggered.connect(self.show_user_guide)
+        help_menu.addAction(user_guide_action)
+
+        help_menu.addSeparator()
+
         exit_action = QAction('Exit', self)
         exit_action.setShortcut('Ctrl+Q')
         exit_action.triggered.connect(self.close)
         file_menu.addAction(exit_action)
 
-        help_menu = menubar.addMenu('Help')
+        help_menu.addSeparator()
 
         about_action = QAction('About', self)
         about_action.triggered.connect(self.show_about)
@@ -2629,9 +2640,13 @@ class MainWindow(QMainWindow):
  • Random seating arrangement
  • Export seating plans to PDF
  • Save and load class data
+ • Importing classes from existing HTML
+ 
 
  Created for teachers who need a simple, efficient way to manage 
  classroom seating arrangements.
+ 
+ 
  
  Copyright (c) 2025 Michael Phoenix (Mykhailo Pozdnikin). 
  All rights reserved.
@@ -2773,6 +2788,11 @@ class MainWindow(QMainWindow):
                 if name.lower() in header_clean or header_clean in name.lower():
                     return i
         return -1  # Not found
+
+    def show_user_guide(self):
+        """Show the user guide dialog"""
+        help_dialog = HelpDialog(self)
+        help_dialog.exec_()
 
 
 def main():
