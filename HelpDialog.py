@@ -1,5 +1,6 @@
 from PyQt5.QtWidgets import (QVBoxLayout, QHBoxLayout, QPushButton,
                              QDialog, QScrollArea, QTextEdit)
+from PyQt5.QtCore import Qt
 
 
 class HelpDialog(QDialog):
@@ -10,6 +11,9 @@ class HelpDialog(QDialog):
         self.setMinimumSize(800, 600)
         self.resize(900, 700)
         self.setup_ui()
+        self.setWindowFlags(
+            self.windowFlags() & ~Qt.WindowContextHelpButtonHint
+        )
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
