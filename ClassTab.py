@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import (QWidget, QVBoxLayout,
                              QFileDialog, QMessageBox, QListWidget, QListWidgetItem,
                              QScrollArea, QGroupBox,
                              QSplitter)
-from PyQt5.QtCore import Qt, QRect
+from PyQt5.QtCore import Qt, QRect, QEvent
 from PyQt5.QtGui import QPixmap, QFont, QPainter
 from PyQt5.QtPrintSupport import QPrinter
 from PyQt5.QtWidgets import QSizePolicy
@@ -34,6 +34,7 @@ class ClassTab(QWidget):
         self.photo_folder_path = ""
         self.seat_widgets = {}
         self.selected_student_id = None
+        self.installEventFilter(self)
 
         try:
             logging.info(f"DEBUG: Setting up UI for class: {class_name}")
@@ -123,6 +124,9 @@ class ClassTab(QWidget):
                         background-color: #c3e6cb;
                     }
                 """)
+
+        # Clear student list selection
+        self.student_list.clearSelection()
 
         # Clear status message
         if hasattr(self.parent(), 'statusBar'):
@@ -283,7 +287,6 @@ class ClassTab(QWidget):
         self.student_list = QListWidget()
         self.student_list.setDragEnabled(True)
         self.student_list.setDefaultDropAction(Qt.MoveAction)
-        self.student_list.itemClicked.connect(lambda: self.clear_selection())
         left_layout.addWidget(self.student_list)
 
         main_splitter.addWidget(left_widget)
@@ -491,11 +494,8 @@ class ClassTab(QWidget):
                 )
             return
 
-        # Fallback to old behavior - use selected student from list for empty seats
-        current_item = self.student_list.currentItem()
-        if current_item:
-            student_id = current_item.data(Qt.UserRole)
-            self.assign_student_to_seat(student_id, row, col)
+        # ⚠️ Remove the fallback to list selection here
+        # If no student is selected, and seat is empty, do nothing
 
     def assign_student_to_seat(self, student_id, row, col):
         if student_id not in self.students:
@@ -550,6 +550,7 @@ class ClassTab(QWidget):
         assigned_count = 0
         for student_id, student in self.students.items():
             possible_names = [
+                f"{student.student_id}",
                 f"{student.name}_{student.surname}",
                 f"{student.name} {student.surname}",
                 f"{student.surname}_{student.name}",
@@ -558,6 +559,7 @@ class ClassTab(QWidget):
                 student.get_full_name().replace(" ", "")
             ]
 
+            student.photo_path = ""
             for name in possible_names:
                 for ext in ['.jpg', '.jpeg', '.png', '.bmp', '.gif']:
                     photo_path = os.path.join(self.photo_folder_path, name + ext)
@@ -1224,3 +1226,32 @@ class ClassTab(QWidget):
             import traceback
             traceback.print_exc()
             QMessageBox.critical(self, "Error", f"Failed to load class data: {str(e)}")
+
+    def eventFilter(self, obj, event):
+        """Filter events to detect clicks on empty areas"""
+        if obj == self and event.type() == QEvent.MouseButtonPress:
+            if event.button() == Qt.LeftButton and self.selected_student_id:
+                # Get the widget that was actually clicked
+                clicked_widget = self.childAt(event.pos())
+
+                # Check if the clicked widget is a seat widget or child of one
+                clicked_on_seat = False
+
+                # Walk up the widget hierarchy to check if we hit a seat widget
+                current_widget = clicked_widget
+                while current_widget:
+                    if isinstance(current_widget, SeatWidget):
+                        clicked_on_seat = True
+                        break
+                    # Also check if it's one of our known seat widgets
+                    if current_widget in self.seat_widgets.values():
+                        clicked_on_seat = True
+                        break
+                    current_widget = current_widget.parent()
+
+                # If not clicked on a seat widget, clear selection
+                if not clicked_on_seat:
+                    self.clear_selection()
+                    return True  # Event handled
+
+        return super().eventFilter(obj, event)

@@ -58,6 +58,7 @@ class SeatWidget(QLabel):
         self.student = student
         if student:
             self.update_display()
+            self.setToolTip(f"{student.get_full_name()}")
         else:
             # Restore default seat text and styling - DON'T clear pixmap explicitly
             self.setText(f"Seat\n{self.row + 1}-{self.col + 1}")
@@ -74,6 +75,7 @@ class SeatWidget(QLabel):
                     background-color: #e6f3ff;
                 }
             """)
+            self.setToolTip("")
 
     def update_display(self):
         """Updated display method - clear pixmap only when necessary"""

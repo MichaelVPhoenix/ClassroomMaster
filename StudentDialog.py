@@ -1,4 +1,5 @@
 import os
+import uuid
 
 from Student import Student
 
@@ -15,36 +16,53 @@ class StudentDialog(QDialog):
         self.student = student
         self.setWindowTitle("Add Student" if student is None else "Edit Student")
         self.setModal(True)
+        self.photo_path = ""
         self.setup_ui()
 
-        if student:
+        if student:  # editing
+            self.id_field.setText(student.student_id)
             self.name_edit.setText(student.name)
             self.surname_edit.setText(student.surname)
-            self.preferred_name_edit.setText(student.preferred_name)  # Add this line
+            self.preferred_name_edit.setText(student.preferred_name)
             self.photo_path = student.photo_path
             self.update_photo_display()
+        else:  # adding new
+            new_id = uuid.uuid4().hex[:8]  # generate short unique ID
+            self.id_field.setText(new_id)
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
 
+        # --- Student ID row ---
+        id_layout = QHBoxLayout()
+        id_layout.addWidget(QLabel("Student ID:"))
+        self.id_field = QLineEdit()
+        self.id_field.setReadOnly(True)
+        id_layout.addWidget(self.id_field)
+        layout.addLayout(id_layout)
+
+        # --- Name row ---
         name_layout = QHBoxLayout()
         name_layout.addWidget(QLabel("Name:"))
         self.name_edit = QLineEdit()
         name_layout.addWidget(self.name_edit)
         layout.addLayout(name_layout)
 
+        # --- Surname row ---
         surname_layout = QHBoxLayout()
         surname_layout.addWidget(QLabel("Surname:"))
         self.surname_edit = QLineEdit()
         surname_layout.addWidget(self.surname_edit)
         layout.addLayout(surname_layout)
 
+        # --- Preferred name row ---
         preferred_name_layout = QHBoxLayout()
         preferred_name_layout.addWidget(QLabel("Preferred Name:"))
         self.preferred_name_edit = QLineEdit()
         preferred_name_layout.addWidget(self.preferred_name_edit)
         layout.addLayout(preferred_name_layout)
 
+        # --- Photo section ---
         photo_layout = QVBoxLayout()
         photo_btn_layout = QHBoxLayout()
 
@@ -66,19 +84,17 @@ class StudentDialog(QDialog):
 
         layout.addLayout(photo_layout)
 
+        # --- OK/Cancel buttons ---
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-
-        self.photo_path = ""
 
     def browse_photo(self):
         filename, _ = QFileDialog.getOpenFileName(
             self, "Select Student Photo", "",
             "Image Files (*.png *.jpg *.jpeg *.bmp *.gif)"
         )
-
         if filename:
             self.photo_path = filename
             self.update_photo_display()
@@ -94,15 +110,15 @@ class StudentDialog(QDialog):
                 scaled_pixmap = pixmap.scaled(140, 140, Qt.KeepAspectRatio, Qt.SmoothTransformation)
                 self.photo_label.setPixmap(scaled_pixmap)
                 return
-
         self.photo_label.setPixmap(QPixmap())
         self.photo_label.setText("No photo selected")
 
     def get_student(self):
         return Student(
+            student_id=self.id_field.text().strip(),  # <-- include ID
             name=self.name_edit.text().strip(),
             surname=self.surname_edit.text().strip(),
-            preferred_name=self.preferred_name_edit.text().strip(),  # Add this line
+            preferred_name=self.preferred_name_edit.text().strip(),
             photo_path=self.photo_path
         )
 

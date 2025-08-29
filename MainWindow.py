@@ -603,6 +603,7 @@ class MainWindow(QMainWindow):
         students_data = class_data['students']
 
         # Find relevant column indices
+        id_idx = self._find_column_index(headers, ['School ID'])
         surname_idx = self._find_column_index(headers, ['Surname', 'Last Name', 'lastname'])
         firstname_idx = self._find_column_index(headers,
                                                 ['Forename (Firstname)', 'Forename', 'First Name', 'firstname'])
@@ -611,6 +612,7 @@ class MainWindow(QMainWindow):
 
         for student_row in students_data:
             # Extract student information
+            id = student_row[id_idx] if 0 <= id_idx < len(student_row) else ""
             surname = student_row[surname_idx] if 0 <= surname_idx < len(student_row) else ""
             firstname = student_row[firstname_idx] if 0 <= firstname_idx < len(student_row) else ""
             preferred_name = student_row[preferred_idx] if 0 <= preferred_idx < len(
@@ -618,6 +620,7 @@ class MainWindow(QMainWindow):
             photo_path = student_row[photo_idx] if 0 <= photo_idx < len(student_row) else ""
 
             # Clean up names
+            id = id.strip()
             surname = surname.strip()
             firstname = firstname.strip()
             preferred_name = preferred_name.strip()  # Add this line
@@ -628,6 +631,7 @@ class MainWindow(QMainWindow):
 
             # Create student object
             student = Student(
+                student_id=id,
                 name=firstname,
                 surname=surname,
                 preferred_name=preferred_name,  # Add this line
