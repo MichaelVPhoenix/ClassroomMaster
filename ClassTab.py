@@ -240,7 +240,7 @@ class ClassTab(QWidget):
         actions_layout = QHBoxLayout(actions_group)
 
         save_btn = QPushButton("Save Class")
-        save_btn.clicked.connect(self.save_class_data)
+        save_btn.clicked.connect(self.save_class_with_popup)
         actions_layout.addWidget(save_btn)
 
         rename_btn = QPushButton("Rename Class")
@@ -394,6 +394,21 @@ class ClassTab(QWidget):
             self.students[student.student_id] = student
             self.update_student_list()
             self.save_class_data()
+            # Refresh welcome tab
+            try:
+                # Get main window reference safely
+                main_window = self.parent()
+                while main_window and not hasattr(main_window, 'tab_widget'):
+                    main_window = main_window.parent()
+
+                if not main_window:
+                    QMessageBox.critical(self, "Error", "Could not find main window reference.")
+                    return
+                if hasattr(main_window, 'welcome_tab'):
+                    main_window.welcome_tab.refresh_recent_classes()
+                    logging.info("Refreshed welcome tab")
+            except Exception as e:
+                logging.error(f"Error refreshing welcome tab: {e}")
 
     def edit_student_dialog(self):
         current_item = self.student_list.currentItem()
@@ -439,6 +454,21 @@ class ClassTab(QWidget):
             del self.students[student_id]
             self.update_student_list()
             self.save_class_data()
+
+        try:
+            # Get main window reference safely
+            main_window = self.parent()
+            while main_window and not hasattr(main_window, 'tab_widget'):
+                main_window = main_window.parent()
+
+            if not main_window:
+                QMessageBox.critical(self, "Error", "Could not find main window reference.")
+                return
+            if hasattr(main_window, 'welcome_tab'):
+                main_window.welcome_tab.refresh_recent_classes()
+                logging.info("Refreshed welcome tab")
+        except Exception as e:
+            logging.error(f"Error refreshing welcome tab: {e}")
 
     def update_student_list(self):
         self.student_list.clear()
@@ -582,7 +612,6 @@ class ClassTab(QWidget):
         """Improved rename_class method with proper temp folder cleanup"""
         from PyQt5.QtWidgets import QInputDialog
         import shutil
-        import tempfile
 
         try:
             # Get the new name with validation
@@ -1159,6 +1188,23 @@ class ClassTab(QWidget):
 
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to save class data: {str(e)}")
+
+    def save_class_with_popup(self):
+        """Save class and show confirmation popup (manual trigger only)."""
+        try:
+            self.save_class_data()  # do the actual saving
+
+            QMessageBox.information(
+                self,
+                "Save Successful",
+                f"Class '{self.class_name}' has been saved successfully!"
+            )
+        except Exception as e:
+            QMessageBox.critical(
+                self,
+                "Save Error",
+                f"Failed to save class '{self.class_name}':\n{str(e)}"
+            )
 
     def load_class_data(self):
         try:

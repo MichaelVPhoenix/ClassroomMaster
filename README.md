@@ -64,7 +64,6 @@ ClassroomMaster Desktop is a PyQt5-based application designed to help educators 
 - **settings.json**: Class configuration (name, dimensions, photo folder)
 - **students.csv**: Student records with all personal information
 - **seating_arrangement.csv**: Seat assignments linking students to positions
-- **class_list.csv**: Master list of all available classes
 
 ### File Organization
 ```
@@ -72,7 +71,6 @@ project_root/
 ├── ClassroomMaster.py     # Main application file
 ├── html_parser.py         # HTML import functionality
 ├── classes/               # Data directory
-│   ├── class_list.csv    # Master class registry
 │   └── [class_folders]/   # Individual class data
 └── classroommaster.log    # Application logging
 ```

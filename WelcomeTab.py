@@ -302,9 +302,6 @@ class WelcomeTab(QWidget):
                     import shutil
                     shutil.rmtree(class_folder)
 
-                # Update class list
-                self.main_window.save_class_list()
-
                 # Refresh the welcome tab
                 self.refresh_recent_classes()
 
@@ -328,20 +325,6 @@ class WelcomeTab(QWidget):
         recent_classes = []
 
         if os.path.exists(classes_dir):
-            class_list_file = os.path.join(classes_dir, "class_list.csv")
-
-            if os.path.exists(class_list_file):
-                try:
-                    with open(class_list_file, 'r', newline='', encoding='utf-8') as f:
-                        reader = csv.DictReader(f)
-                        for row in reader:
-                            class_name = row.get('class_name', '')
-                            folder_name = row.get('folder_name', class_name)
-                            if class_name and os.path.exists(os.path.join(classes_dir, folder_name)):
-                                recent_classes.append((class_name, folder_name))
-                except:
-                    pass
-
             # Fallback: scan directories if no class list
             if not recent_classes:
                 for item in os.listdir(classes_dir):

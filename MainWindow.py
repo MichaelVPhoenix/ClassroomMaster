@@ -124,8 +124,6 @@ class MainWindow(QMainWindow):
                     tab_index = self.tab_widget.addTab(class_tab, class_name)
                     self.tab_widget.setCurrentIndex(tab_index)
 
-                    self.save_class_list()
-
                     self.statusBar().showMessage(f"Created new class: {class_name}")
                     self.welcome_tab.refresh_recent_classes()
 
@@ -144,19 +142,6 @@ class MainWindow(QMainWindow):
             return
 
         existing_classes = []
-        class_list_file = os.path.join(classes_dir, "class_list.csv")
-
-        if os.path.exists(class_list_file):
-            try:
-                with open(class_list_file, 'r', newline='', encoding='utf-8') as f:
-                    reader = csv.DictReader(f)
-                    for row in reader:
-                        class_name = row.get('class_name', '')
-                        folder_name = row.get('folder_name', class_name)
-                        if class_name and os.path.exists(os.path.join(classes_dir, folder_name)):
-                            existing_classes.append((class_name, folder_name))
-            except:
-                pass
 
         if not existing_classes:
             for item in os.listdir(classes_dir):
@@ -247,19 +232,6 @@ class MainWindow(QMainWindow):
             return
 
         existing_classes = []
-        class_list_file = os.path.join(classes_dir, "class_list.csv")
-
-        if os.path.exists(class_list_file):
-            try:
-                with open(class_list_file, 'r', newline='', encoding='utf-8') as f:
-                    reader = csv.DictReader(f)
-                    for row in reader:
-                        class_name = row.get('class_name', '')
-                        folder_name = row.get('folder_name', class_name)
-                        if class_name and os.path.exists(os.path.join(classes_dir, folder_name)):
-                            existing_classes.append((class_name, folder_name))
-            except:
-                pass
 
         if not existing_classes:
             for item in os.listdir(classes_dir):
@@ -314,8 +286,6 @@ class MainWindow(QMainWindow):
                         import shutil
                         shutil.rmtree(class_folder)
 
-                    self.save_class_list()
-
                     QMessageBox.information(self, "Success", f"Class '{selected_name}' has been deleted.")
                     self.statusBar().showMessage(f"Deleted class: {selected_name}")
                     self.welcome_tab.refresh_recent_classes()
@@ -340,39 +310,6 @@ class MainWindow(QMainWindow):
         classes_dir = "classes"
         if os.path.exists(classes_dir):
             pass
-
-    def save_class_list(self):
-        try:
-            classes_dir = "classes"
-            class_list_file = os.path.join(classes_dir, "class_list.csv")
-
-            existing_classes = []
-            if os.path.exists(classes_dir):
-                for item in os.listdir(classes_dir):
-                    class_path = os.path.join(classes_dir, item)
-                    if os.path.isdir(class_path) and item != "__pycache__":
-                        settings_file = os.path.join(class_path, "settings.json")
-                        actual_class_name = item
-
-                        if os.path.exists(settings_file):
-                            try:
-                                with open(settings_file, 'r', encoding='utf-8') as f:
-                                    settings = json.load(f)
-                                    if 'class_name' in settings:
-                                        actual_class_name = settings['class_name']
-                            except:
-                                pass
-
-                        existing_classes.append((actual_class_name, item))
-
-            with open(class_list_file, 'w', newline='', encoding='utf-8') as f:
-                writer = csv.writer(f)
-                writer.writerow(['class_name', 'folder_name', 'created_date'])
-                for class_name, folder_name in existing_classes:
-                    writer.writerow([class_name, folder_name, datetime.now().strftime('%Y-%m-%d %H:%M:%S')])
-
-        except Exception as e:
-            logging.info(f"Error saving class list: {e}")
 
     def show_about(self):
         QMessageBox.about(self, "About ClassroomMaster Desktop",
@@ -450,18 +387,20 @@ class MainWindow(QMainWindow):
         classes_dir = "classes"
         saved_classes = []
         if os.path.exists(classes_dir):
-            class_list_file = os.path.join(classes_dir, "class_list.csv")
-            if os.path.exists(class_list_file):
-                try:
-                    with open(class_list_file, 'r', newline='', encoding='utf-8') as f:
-                        reader = csv.DictReader(f)
-                        for row in reader:
-                            saved_class_name = row.get('class_name', '')
-                            folder_name = row.get('folder_name', saved_class_name)
-                            if saved_class_name and os.path.exists(os.path.join(classes_dir, folder_name)):
-                                saved_classes.append(saved_class_name)
-                except:
-                    pass
+            for item in os.listdir(classes_dir):
+                class_path = os.path.join(classes_dir, item)
+                if os.path.isdir(class_path) and item != "__pycache__":
+                    settings_file = os.path.join(class_path, "settings.json")
+                    if os.path.exists(settings_file):
+                        try:
+                            with open(settings_file, 'r', encoding='utf-8') as f:
+                                settings = json.load(f)
+                                if 'class_name' in settings:
+                                    saved_classes.append(settings['class_name'])
+                                else:
+                                    saved_classes.append(item)
+                        except:
+                            saved_classes.append(item)
 
         # Check if class exists
         class_exists_in_tabs = class_name in existing_classes
@@ -582,7 +521,6 @@ class MainWindow(QMainWindow):
 
         # Save the class
         class_tab.save_class_data()
-        self.save_class_list()
 
         if show_success:
             # Show success message
