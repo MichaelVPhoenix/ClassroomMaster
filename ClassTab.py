@@ -675,15 +675,28 @@ class ClassTab(QWidget):
             printer.setPageSize(QPrinter.A4)
             painter = QPainter(printer)
 
-            painter.setFont(QFont("Arial", 16, QFont.Bold))
-            painter.drawText(100, 100, f"Seating Plan - {self.class_name}")
+            # --- Convert 2 cm to pixels ---
+            dpi = printer.resolution()  # Usually 72 for PDF, but can vary
+            margin_top_cm = 2.0
+            y_position = int((margin_top_cm / 2.54) * dpi)  # Convert cm to inches, then to pixels
 
+            # Optional: Set a left margin (e.g., 2 cm as well)
+            margin_left_cm = 2.0
+            x_position = int((margin_left_cm / 2.54) * dpi)
+
+            # --- Draw text 2 cm from top ---
+            painter.setFont(QFont("Arial", 16, QFont.Bold))
+            painter.setPen(Qt.black)
+            painter.drawText(x_position, y_position, f"Seating Plan - {self.class_name}, Size = {len(self.students)}")
+
+            # Continue with the rest of your drawing logic...
             page_w = printer.pageRect().width() - 200
             page_h = printer.pageRect().height() - 300
             cell_size = min(page_w // self.cols, page_h // self.rows)
             start_x = (page_w - cell_size * self.cols) // 2 + 100
-            start_y = 200
+            start_y = y_position + 50  # Start drawing seats below the text with some padding
 
+            # ... rest of your code (seating grid, etc.)
             def get_font_size(text, rect, max_size=12, min_size=6):
                 for size in range(max_size, min_size - 1, -1):
                     font = QFont("Arial", size, QFont.Bold)
@@ -727,7 +740,7 @@ class ClassTab(QWidget):
                                 painter.setPen(Qt.black)
                                 painter.drawText(rect, Qt.AlignCenter | Qt.TextWordWrap, full_name)
                     else:
-                        self._draw_seat_label(painter, x, y, cell_size, f"Seat {r+1}-{c+1}")
+                        self._draw_seat_label(painter, x, y, cell_size, f"Seat {r + 1}-{c + 1}")
 
             painter.end()
             QMessageBox.information(self, "Success", f"Exported to {os.path.basename(filename)}")
