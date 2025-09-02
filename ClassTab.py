@@ -140,6 +140,10 @@ class ClassTab(QWidget):
         remove_btn.clicked.connect(self.remove_student_dialog)
         btn_layout.addWidget(remove_btn)
         left_layout.addLayout(btn_layout)
+        remove_from_seating_btn = QPushButton("Remove from Seating Plan")
+        remove_from_seating_btn.clicked.connect(self.remove_from_seating)
+        btn_layout.addWidget(remove_from_seating_btn)
+        left_layout.addLayout(btn_layout)
 
         self.student_list.itemClicked.connect(self.on_student_list_clicked)
         self.student_list.setDefaultDropAction(Qt.MoveAction)
@@ -157,6 +161,28 @@ class ClassTab(QWidget):
         main_splitter.setSizes([300, 700])
 
         layout.addWidget(main_splitter)
+
+    def remove_from_seating(self):
+        """Remove selected student from seating plan without removing from class."""
+        item = self.student_list.currentItem()
+        if not item:
+            QMessageBox.warning(self, "Warning", "Please select a student to remove from seating.")
+            return
+        student_id = item.data(Qt.UserRole)
+
+        # Find and remove from seating
+        to_remove = [pos for pos, sid in self.seating_arrangement.items() if sid == student_id]
+        if not to_remove:
+            QMessageBox.information(self, "Info", "This student is not currently seated.")
+            return
+
+        for pos in to_remove:
+            del self.seating_arrangement[pos]
+            self.seat_widgets[pos].assign_student(None)
+
+        self.save_class_data()
+        self.clear_selection()
+        QMessageBox.information(self, "Success", f"Removed {self.students[student_id].get_full_name()} from seating.")
 
     def on_grid_changed(self):
         """Callback when grid size spinboxes change."""
@@ -663,8 +689,8 @@ class ClassTab(QWidget):
                     font = QFont("Arial", size, QFont.Bold)
                     painter.setFont(font)
                     metrics = painter.fontMetrics()
-                    if metrics.boundingRect(rect, Qt.AlignCenter | Qt.TextWordWrap, text).size().toSize() \
-                            <= rect.size():
+                    br_size = metrics.boundingRect(rect, Qt.AlignCenter | Qt.TextWordWrap, text).size()
+                    if br_size.width() <= rect.width() and br_size.height() <= rect.height():
                         return size
                 return min_size
 
