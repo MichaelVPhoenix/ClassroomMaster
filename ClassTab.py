@@ -31,6 +31,7 @@ class ClassTab(QWidget):
 
     def __init__(self, class_name, parent=None):
         super().__init__(parent)
+        self.student_list = QListWidget()
         self.class_name = class_name
         self.rows = DEFAULT_ROWS
         self.cols = DEFAULT_COLS
@@ -44,8 +45,8 @@ class ClassTab(QWidget):
 
         try:
             logging.info(f"Initializing ClassTab for: {class_name}")
-            self.setup_ui()
             self.load_class_data()
+            self.setup_ui()
             self.rows_spinbox.setValue(self.rows)
             self.cols_spinbox.setValue(self.cols)
             self.create_grid()
@@ -140,7 +141,6 @@ class ClassTab(QWidget):
         btn_layout.addWidget(remove_btn)
         left_layout.addLayout(btn_layout)
 
-        self.student_list = QListWidget()
         self.student_list.itemClicked.connect(self.on_student_list_clicked)
         self.student_list.setDefaultDropAction(Qt.MoveAction)
         left_layout.addWidget(self.student_list)
@@ -792,7 +792,7 @@ class ClassTab(QWidget):
                     next(reader, None)
                     for r, c, sid in reader:
                         row, col = int(r), int(c)
-                        if sid in self.students and (row, col) in self.seat_widgets:
+                        if sid in self.students:
                             self.seating_arrangement[(row, col)] = sid
 
             self.update_student_list()

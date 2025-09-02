@@ -73,6 +73,10 @@ class HTMLClassParser:
                     if match:
                         set_name = self._sanitize_filename(match.group(1))
                         break
+                    match_tutor = re.search(r"Tutor List\s*(\S+)", text)
+                    if match_tutor:
+                        set_name = "Tutor Seating Plan"
+                        break
 
                 # Skip Unknown classes
                 if set_name.lower() in ['unknown', 'unknown_class']:
