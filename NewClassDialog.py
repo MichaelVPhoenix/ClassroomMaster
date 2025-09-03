@@ -8,6 +8,9 @@ class NewClassDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Create New Class")
         self.setModal(True)
+        self.name_edit = QLineEdit()
+        self.rows_spinbox = QSpinBox()
+        self.cols_spinbox = QSpinBox()
         self.setup_ui()
 
     def setup_ui(self):
@@ -15,7 +18,6 @@ class NewClassDialog(QDialog):
 
         name_layout = QHBoxLayout()
         name_layout.addWidget(QLabel("Class Name:"))
-        self.name_edit = QLineEdit()
         name_layout.addWidget(self.name_edit)
         layout.addLayout(name_layout)
 
@@ -23,13 +25,11 @@ class NewClassDialog(QDialog):
         grid_layout = QHBoxLayout(grid_group)
 
         grid_layout.addWidget(QLabel("Rows:"))
-        self.rows_spinbox = QSpinBox()
         self.rows_spinbox.setRange(1, 20)
         self.rows_spinbox.setValue(5)
         grid_layout.addWidget(self.rows_spinbox)
 
         grid_layout.addWidget(QLabel("Columns:"))
-        self.cols_spinbox = QSpinBox()
         self.cols_spinbox.setRange(1, 20)
         self.cols_spinbox.setValue(6)
         grid_layout.addWidget(self.cols_spinbox)

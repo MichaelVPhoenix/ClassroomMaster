@@ -14,7 +14,15 @@ class ImportClassDialog(QDialog):
         self.setMinimumSize(500, 400)
         self.parser = None
         self.selected_class = None
-        self.import_mode = 'single'  # Add this line
+        self.import_mode = 'single'
+        self.file_path_label = QLabel("No file selected")
+        self.class_list = QListWidget()
+        self.file_path_label.setStyleSheet("padding: 5px; background-color: #f0f0f0; border: 1px solid #ccc;")
+        self.preview_label = QLabel("Select a class to see preview")
+        self.rows_label = QLabel("Rows: -")
+        self.cols_label = QLabel("Cols: -")
+        self.import_btn = QPushButton("Import Class")
+        self.import_all_btn = QPushButton("Import All Classes")
         self.setup_ui()
 
     def setup_ui(self):
@@ -24,8 +32,6 @@ class ImportClassDialog(QDialog):
         file_group = QGroupBox("Select HTML File")
         file_layout = QHBoxLayout(file_group)
 
-        self.file_path_label = QLabel("No file selected")
-        self.file_path_label.setStyleSheet("padding: 5px; background-color: #f0f0f0; border: 1px solid #ccc;")
         file_layout.addWidget(self.file_path_label)
 
         browse_btn = QPushButton("Browse...")
@@ -38,13 +44,11 @@ class ImportClassDialog(QDialog):
         class_group = QGroupBox("Select Class to Import")
         class_layout = QVBoxLayout(class_group)
 
-        self.class_list = QListWidget()
         self.class_list.setMinimumHeight(150)
         self.class_list.itemClicked.connect(self.on_class_selected)
         class_layout.addWidget(self.class_list)
 
         # Preview area
-        self.preview_label = QLabel("Select a class to see preview")
         self.preview_label.setStyleSheet("padding: 10px; background-color: #f9f9f9; border: 1px solid #ddd;")
         self.preview_label.setWordWrap(True)
         class_layout.addWidget(self.preview_label)
@@ -57,8 +61,6 @@ class ImportClassDialog(QDialog):
 
         grid_layout = QHBoxLayout()
         grid_layout.addWidget(QLabel("Grid Size:"))
-        self.rows_label = QLabel("Rows: -")
-        self.cols_label = QLabel("Cols: -")
         grid_layout.addWidget(self.rows_label)
         grid_layout.addWidget(self.cols_label)
         grid_layout.addStretch()
@@ -69,14 +71,12 @@ class ImportClassDialog(QDialog):
         # Buttons
         button_layout = QHBoxLayout()
 
-        self.import_btn = QPushButton("Import Class")
         self.import_btn.setEnabled(False)
         self.import_btn.clicked.connect(self.accept)
         button_layout.addWidget(self.import_btn)
 
         import_all_layout = QHBoxLayout()
 
-        self.import_all_btn = QPushButton("Import All Classes")
         self.import_all_btn.setEnabled(False)
         self.import_all_btn.clicked.connect(self.import_all_classes)
         import_all_layout.addWidget(self.import_all_btn)

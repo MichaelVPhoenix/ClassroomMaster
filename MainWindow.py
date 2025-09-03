@@ -21,6 +21,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("ClassroomMaster Desktop - Seating Plan Manager")
         self.setGeometry(100, 100, 1200, 800)
+        self.tab_widget = QTabWidget()
+        self.welcome_tab = WelcomeTab(self)
 
         os.makedirs("classes", exist_ok=True)
 
@@ -36,12 +38,10 @@ class MainWindow(QMainWindow):
 
         self.create_menu_bar()
 
-        self.tab_widget = QTabWidget()
         self.tab_widget.setTabsClosable(True)
         self.tab_widget.tabCloseRequested.connect(self.close_class_tab)
 
         # Add welcome tab as the first tab
-        self.welcome_tab = WelcomeTab(self)
         self.tab_widget.addTab(self.welcome_tab, "🏠 Home")
 
         # Make the home tab non-closable

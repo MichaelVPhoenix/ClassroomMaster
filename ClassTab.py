@@ -32,6 +32,12 @@ class ClassTab(QWidget):
     def __init__(self, class_name, parent=None):
         super().__init__(parent)
         self.student_list = QListWidget()
+        self.rows_spinbox = QSpinBox()
+        self.cols_spinbox = QSpinBox()
+        self.photo_path_label = QLabel("No folder selected")
+        self.scroll_area = QScrollArea()
+        self.grid_widget = QWidget()
+        self.grid_layout = QGridLayout(self.grid_widget)
         self.class_name = class_name
         self.rows = DEFAULT_ROWS
         self.cols = DEFAULT_COLS
@@ -71,14 +77,14 @@ class ClassTab(QWidget):
         grid_group.setMaximumHeight(80)
         grid_layout = QHBoxLayout(grid_group)
         grid_layout.addWidget(QLabel("Rows:"))
-        self.rows_spinbox = QSpinBox()
+
         self.rows_spinbox.setRange(MIN_GRID_SIZE, MAX_GRID_SIZE)
         self.rows_spinbox.setValue(self.rows)
         self.rows_spinbox.valueChanged.connect(self.on_grid_changed)
         grid_layout.addWidget(self.rows_spinbox)
 
         grid_layout.addWidget(QLabel("Columns:"))
-        self.cols_spinbox = QSpinBox()
+
         self.cols_spinbox.setRange(MIN_GRID_SIZE, MAX_GRID_SIZE)
         self.cols_spinbox.setValue(self.cols)
         self.cols_spinbox.valueChanged.connect(self.on_grid_changed)
@@ -90,7 +96,7 @@ class ClassTab(QWidget):
         photo_group.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         photo_group.setMaximumHeight(80)
         photo_layout = QHBoxLayout(photo_group)
-        self.photo_path_label = QLabel("No folder selected")
+
         photo_layout.addWidget(self.photo_path_label)
         browse_btn = QPushButton("Browse Folder")
         browse_btn.clicked.connect(self.browse_photo_folder)
@@ -151,9 +157,6 @@ class ClassTab(QWidget):
         main_splitter.addWidget(left_widget)
 
         # Right: Seating Grid
-        self.scroll_area = QScrollArea()
-        self.grid_widget = QWidget()
-        self.grid_layout = QGridLayout(self.grid_widget)
         self.grid_layout.setSpacing(2)
         self.scroll_area.setWidget(self.grid_widget)
         self.scroll_area.setWidgetResizable(True)
@@ -587,7 +590,6 @@ class ClassTab(QWidget):
                 main_window.tab_widget.setTabText(idx, new_name)
 
             self.save_class_data()
-            main_window.save_class_list()
             if hasattr(main_window, 'welcome_tab'):
                 main_window.welcome_tab.refresh_recent_classes()
 
@@ -664,7 +666,7 @@ class ClassTab(QWidget):
     def export_to_pdf(self):
         """Export seating plan to PDF."""
         safe_name = self.get_safe_filename(self.class_name)
-        filename, _ = QFileDialog.getSaveFileName(self, "Export PDF", f"{safe_name}_plan.pdf", "PDF (*.pdf)")
+        filename, _ = QFileDialog.getSaveFileName(self, "Export PDF", f"{safe_name}_seating_plan.pdf", "PDF (*.pdf)")
         if not filename:
             return
 
@@ -814,7 +816,7 @@ class ClassTab(QWidget):
                     self.cols = settings.get('cols', DEFAULT_COLS)
                     self.photo_folder_path = settings.get('photo_folder_path', '')
                     if self.photo_folder_path:
-                        self.photo_path_label.setText(f"Folder: {os.path.basename(self.photo_folder_path)}")
+                        self.photo_path_label.setText(f"Folder: {self.photo_folder_path}")
 
             students_file = os.path.join(folder, 'students.csv')
             if os.path.exists(students_file):

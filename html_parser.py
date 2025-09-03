@@ -75,7 +75,7 @@ class HTMLClassParser:
                         break
                     match_tutor = re.search(r"Tutor List\s*(\S+)", text)
                     if match_tutor:
-                        set_name = "Tutor Seating Plan"
+                        set_name = "Tutor"
                         break
 
                 # Skip Unknown classes

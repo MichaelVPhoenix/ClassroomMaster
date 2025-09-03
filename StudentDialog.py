@@ -17,6 +17,11 @@ class StudentDialog(QDialog):
         self.setWindowTitle("Add Student" if student is None else "Edit Student")
         self.setModal(True)
         self.photo_path = ""
+        self.id_field = QLineEdit()
+        self.name_edit = QLineEdit()
+        self.surname_edit = QLineEdit()
+        self.preferred_name_edit = QLineEdit()
+        self.photo_label = QLabel("No photo selected")
         self.setup_ui()
 
         if student:  # editing
@@ -36,7 +41,6 @@ class StudentDialog(QDialog):
         # --- Student ID row ---
         id_layout = QHBoxLayout()
         id_layout.addWidget(QLabel("Student ID:"))
-        self.id_field = QLineEdit()
         self.id_field.setReadOnly(True)
         id_layout.addWidget(self.id_field)
         layout.addLayout(id_layout)
@@ -44,21 +48,18 @@ class StudentDialog(QDialog):
         # --- Name row ---
         name_layout = QHBoxLayout()
         name_layout.addWidget(QLabel("Name:"))
-        self.name_edit = QLineEdit()
         name_layout.addWidget(self.name_edit)
         layout.addLayout(name_layout)
 
         # --- Surname row ---
         surname_layout = QHBoxLayout()
         surname_layout.addWidget(QLabel("Surname:"))
-        self.surname_edit = QLineEdit()
         surname_layout.addWidget(self.surname_edit)
         layout.addLayout(surname_layout)
 
         # --- Preferred name row ---
         preferred_name_layout = QHBoxLayout()
         preferred_name_layout.addWidget(QLabel("Preferred Name:"))
-        self.preferred_name_edit = QLineEdit()
         preferred_name_layout.addWidget(self.preferred_name_edit)
         layout.addLayout(preferred_name_layout)
 
@@ -76,7 +77,6 @@ class StudentDialog(QDialog):
 
         photo_layout.addLayout(photo_btn_layout)
 
-        self.photo_label = QLabel("No photo selected")
         self.photo_label.setAlignment(Qt.AlignCenter)
         self.photo_label.setFixedSize(150, 150)
         self.photo_label.setFrameStyle(QFrame.Box)
