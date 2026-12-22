@@ -1,8 +1,9 @@
 import os
 
 import pytest
-from PyQt5.QtCore import QRect, Qt
-from PyQt5.QtGui import QPainter, QPixmap
+from PyQt5.QtCore import QPointF, QRect, Qt
+from PyQt5.QtGui import QPainter, QPixmap, QTransform
+from PyQt5.QtPrintSupport import QPrinter
 from PyQt5.QtWidgets import QDialog, QDialogButtonBox, QPushButton
 
 import class_storage
@@ -11,6 +12,7 @@ import room
 from PdfDialog import LARGEST_SEATS, PdfDialog
 from Student import Student
 from conftest import reopen
+from pdf_seat import PdfSeat
 
 
 @pytest.fixture
@@ -220,13 +222,17 @@ LONG_NAMES = [("Christopher", "Montgomery-Featherstonehaugh"),
 
 @pytest.fixture
 def drawing(dialogs, monkeypatch):
-    """Export to PDF and return the seats, photos and texts in it, in dots of the printer."""
+    """Export to PDF and return the seats, photos and texts in it, in dots of the printer.
+
+    drawing.middles: the middle of each seat on the page, also of those at an angle.
+    """
     def run(tab):
         seats, photos, texts, page = [], [], [], {}
 
         class RecordingPainter(QPainter):
             def drawRect(self, *args):
                 seats.append(QRect(*args))
+                run.middles.append(self.transform().map(QPointF(args[0] + args[2] / 2, args[1] + args[3] / 2)))
                 super().drawRect(*args)
 
             def drawPixmap(self, x, y, pixmap):
@@ -249,6 +255,7 @@ def drawing(dialogs, monkeypatch):
         tab.export_to_pdf()
         assert texts and dialogs.kinds()[-1] == "information"
         return seats, photos, texts
+    run.middles = []
     return run
 
 
@@ -281,16 +288,126 @@ def test_long_names_in_tiny_seats(open_tab, drawing, tmp_path, photo):
         assert seat.contains(picture) and picture.bottom() < rect.top() and picture.height() > seat.height() // 5
 
 
-def test_ordinary_name_keeps_its_font_and_place(open_tab, drawing, tmp_path):
+def test_ordinary_name_below_its_photo(open_tab, drawing, tmp_path):
     tab = open_tab("A", students=1, rows=2, cols=4)
     give_photo(tab.students["s0"], tmp_path)
     seats, photos, texts = drawing(tab)
     text, fits, rect, size = texts[1]
-    assert (text, fits, size) == ("Name0 Surname0", True, 12)
-    seat = seats[0]
-    assert rect.top() - seat.top() == pytest.approx(seat.height() * 0.65 + 2, abs=2)
-    assert rect.height() == pytest.approx(seat.height() * 0.35 - 7, abs=2)
-    assert photos[0].bottom() < rect.top() and photos[0].height() > seat.height() // 2
+    assert (text, fits) == ("Name0 Surname0", True) and size >= 12
+    seat, photo = seats[0], photos[0]
+    assert photo.bottom() < rect.top() and photo.height() > seat.height() // 2 and rect.bottom() > seat.bottom() - 60
+    for part in (photo, rect):
+        assert part.center().x() == pytest.approx(seat.center().x(), abs=2) and seat.adjusted(30, 30, -30, -30).contains(part)
+
+
+def test_name_without_a_photo_is_large_and_in_the_middle(open_tab, drawing):
+    seats, _, texts = drawing(open_tab("A", students=8, rows=2, cols=4))
+    for seat, (_, fits, rect, size) in zip(seats, texts[1:]):
+        assert fits and size == 14
+        assert (rect.center() - seat.center()).manhattanLength() <= 4
+        assert rect.left() - seat.left() > 30 and seat.right() - rect.right() > 30  # dots, about 47 per mm
+
+
+def test_one_long_name_does_not_make_the_others_small(open_tab, drawing):
+    tab = open_tab("A", students=8, rows=2, cols=4)
+    tab.students["s3"] = Student("Bartholomew-Maximilian", "Wolfeschlegelsteinhausenbergerdorff", student_id="s3")
+    sizes = [size for _, _, _, size in drawing(tab)[2][1:]]
+    assert sizes[3] < 14 and sizes[:3] + sizes[4:] == [14] * 7
+
+
+def test_all_ordinary_names_have_the_same_size(open_tab, drawing):
+    tab = open_tab("A", students=8, rows=2, cols=7)
+    for i in range(4):
+        tab.students[f"s{i}"] = Student("Alexandrina", "Butterworth", student_id=f"s{i}")
+    names = [text for text in drawing(tab)[2][1:] if not text[0].startswith("Seat")]
+    assert len(names) == 8 and len({size for _, _, _, size in names}) == 1
+
+
+@pytest.mark.parametrize("preferred, shown", [("Ada", "Ada Example"), (" ada ", "Ada Example"), ("Addie", "Ada Example (Addie)"),
+                                              ("", "Ada Example")])
+def test_preferred_name_that_repeats_the_first_name_is_left_out(open_tab, drawing, preferred, shown):
+    tab = open_tab("A", students=1)
+    tab.students["s0"] = Student("Ada", "Example", preferred, student_id="s0")
+    assert drawing(tab)[2][1][0] == shown
+
+
+@pytest.mark.parametrize("angle", [15, 30, 45, 60, 75])
+@pytest.mark.parametrize("shape", [None, (100, 300), (300, 100), (80, 100)])
+def test_everything_stays_inside_a_desk_at_an_angle(drawing, tmp_path, angle, shape):
+    desks = [(4, 4), (4, 8), (8, 4)]
+    path = ""
+    if shape:
+        picture = QPixmap(*shape)
+        picture.fill(Qt.red)
+        path = str(tmp_path / "p.png")
+        assert picture.save(path)
+    students = {"s0": Student("Ada", "Example", "", path, "s0"),
+                "s1": Student("Christopher", "Montgomery-Featherstonehaugh", "", path, "s1")}
+    class_storage.create(class_storage.ClassData("Room", desks, "", students, dict(zip(desks, students)),
+                                                 angles=dict.fromkeys(desks, angle)))
+    seats, photos, texts = drawing(reopen("Room"))
+    assert len(texts) == 4 and all(fits for _, fits, _, _ in texts) and len(photos) == (2 if shape else 0)
+    side = seats[0].width()
+    for i, middle in enumerate(drawing.middles):
+        for part in [texts[i + 1][2]] + ([photos[i]] if shape and i < 2 else []):
+            for corner in (part.topLeft(), part.topRight(), part.bottomLeft(), part.bottomRight()):
+                back = QTransform().rotate(-angle).map(QPointF(corner) - middle)  # as if the desk stood straight
+                assert max(abs(back.x()), abs(back.y())) <= side / 2 - 30, "too close to an edge"
+    assert texts[1][3] >= (9 if shape else 14)
+
+
+@pytest.mark.parametrize("orientation", ["Portrait", "Landscape"])
+@pytest.mark.parametrize("rows, cols", [(1, 1), (2, 3), (4, 5), (5, 6), (5, 8), (3, 8), (6, 7), (7, 5), (10, 12)])
+def test_every_name_and_photo_is_drawn_in_rooms_of_all_sizes(open_tab, drawing, dialogs, tmp_path, rows, cols, orientation):
+    count = min(rows * cols, 8)
+    tab = open_tab("A", students=count, rows=rows, cols=cols)
+    for student in tab.students.values():
+        give_photo(student, tmp_path)
+    dialogs.pdf_page = (orientation, "A4")
+    seats, photos, texts = drawing(tab)
+    assert [text for text, _, _, _ in texts[1:count + 1]] == [f"Name{i} Surname{i}" for i in range(count)]
+    assert len(photos) == count and all(photo.height() > seat.height() // 3 for photo, seat in zip(photos, seats))
+
+
+@pytest.mark.parametrize("angle", [0, 30])
+def test_photo_that_is_only_a_line_does_not_cost_the_name(open_tab, drawing, tmp_path, angle):
+    tab = open_tab("A", students=1, rows=2, cols=4)
+    if angle:  # only here there is no room at all for such a photo
+        tab.desk_angles[tab.desks[0]] = angle
+    line = QPixmap(30000, 1)
+    line.fill(Qt.red)
+    assert line.save(str(tmp_path / "line.png"))
+    tab.students["s0"].photo_path = str(tmp_path / "line.png")
+    assert drawing(tab)[2][1][:2] == ("Name0 Surname0", True)
+
+@pytest.mark.parametrize("angle", [0, 15, 30, 45])
+def test_a_name_with_a_photo_stays_in_desks_of_any_size_and_is_only_cut_with_dots(tmp_path, angle):
+    printer = QPrinter(QPrinter.HighResolution)
+    printer.setOutputFormat(QPrinter.PdfFormat)
+    printer.setOutputFileName(str(tmp_path / "sizes.pdf"))
+    painter = QPainter()
+    assert painter.begin(printer)
+    mm, cut = printer.resolution() / 25.4, []
+    try:
+        for side in [*range(160, 1400, 310), *range(1400, 2201, 80), *range(2600, 9001, 1280)]:
+            seat = PdfSeat(10000, 10000, side, angle, min(mm, side * 0.04))
+            for name in ("Ada Example", "Wolfeschlegelsteinhausenbergerdorff" * 3):
+                place = seat.place_name(painter, name, 0.75)
+                assert place, side
+                if place.text != name:
+                    assert place.text.endswith("...") and name.startswith(place.text[:-3]), side
+                    cut.append(side)
+                painter.setFont(place.font)
+                needed = painter.fontMetrics().boundingRect(place.area, place.flags, place.text)
+                assert needed.width() <= place.area.width() and needed.height() <= place.area.height(), side
+                for part in (place.area, place.photo_area):
+                    for x in (part.x(), part.x() + part.width()) if part else ():
+                        for y in (part.y(), part.y() + part.height()):
+                            back = QTransform().rotate(-angle).map(QPointF(x - 10000, y - 10000))
+                            assert max(abs(back.x()), abs(back.y())) <= side / 2 + 1, side
+    finally:
+        painter.end()
+    assert cut and min(cut) == 160, "the long name must not fit the smallest desk, or nothing was checked"
 
 
 def test_extremely_long_class_name_ends_in_dots_on_the_page(open_tab, drawing):

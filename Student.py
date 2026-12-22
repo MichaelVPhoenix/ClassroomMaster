@@ -12,6 +12,12 @@ class Student:
     def get_full_name(self):
         return f"{self.name} {self.surname}" + (f" ({self.preferred_name})" if self.preferred_name.strip() else "")
 
+    def get_name_for_pdf(self):
+        """The full name, without a preferred name that only repeats the first name. That leaves space for larger letters."""
+        if self.preferred_name.strip().casefold() == self.name.strip().casefold():
+            return f"{self.name} {self.surname}"
+        return self.get_full_name()
+
     def to_dict(self):
         return {
             'student_id': self.student_id,

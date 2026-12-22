@@ -1,7 +1,7 @@
 import logging
 import math
 import os
-from PyQt5.QtCore import Qt, QRect, QEvent, QThread, QTimer, pyqtSignal
+from PyQt5.QtCore import Qt, QEvent, QThread, QTimer, pyqtSignal
 from PyQt5.QtGui import QPixmap, QFont, QPainter, QPen
 from PyQt5.QtPrintSupport import QPrinter
 from PyQt5.QtWidgets import (
@@ -14,8 +14,9 @@ import class_storage
 import room
 from PdfDialog import LARGEST_SEATS, ORIENTATIONS, PAPERS, PdfDialog
 from RoomEditor import RoomEditor
-from SeatWidget import HEIGHT, STEP_HEIGHT, STEP_WIDTH, WIDTH, SeatWidget, drag_student, set_fitting_font
+from SeatWidget import HEIGHT, STEP_HEIGHT, STEP_WIDTH, WIDTH, SeatWidget, drag_student
 from StudentDialog import StudentDialog
+from pdf_seat import PdfSeat, common_size
 
 
 class StudentList(QListWidget):
@@ -615,12 +616,15 @@ class ClassTab(QWidget):
         top, left, _, _ = room.box(self.desks, self.desk_angles)
 
         frame = QPen(Qt.black, 0.2 * mm)  # the normal pen is one dot wide, which is hardly visible
+        margin = min(mm, cell_size * 0.04)
+        seats = {}  # {desk: PdfSeat}
 
-        for number, desk in enumerate(self.desks, 1):
+        for desk in self.desks:
             x = start_x + int((desk[1] - left) * cell_size / room.DESK)
             y = start_y + int((desk[0] - top) * cell_size / room.DESK)
-            painter.setPen(frame)
             angle = self.desk_angles.get(desk, 0)
+            seats[desk] = PdfSeat(x + cell_size / 2, y + cell_size / 2, cell_size, angle, margin)
+            painter.setPen(frame)
             if angle:
                 painter.save()
                 painter.translate(x + cell_size / 2, y + cell_size / 2)
@@ -630,61 +634,34 @@ class ClassTab(QWidget):
             else:
                 painter.drawRect(x, y, cell_size, cell_size)
 
-            # Names and photos stay upright. At an angle, they get the upright square that fits into the desk.
-            inner_size = int(cell_size / room.spread(angle) * 0.96) if angle else cell_size
-            x, y = x + (cell_size - inner_size) // 2, y + (cell_size - inner_size) // 2
-
-            if desk not in self.seating_arrangement:
-                self._draw_seat_label(painter, x, y, inner_size, number)
-                continue
-
-            student = self.students[self.seating_arrangement[desk]]
-            full_name = student.get_full_name()
+        names, shapes, places = {}, {}, {}
+        for desk, student_id in self.seating_arrangement.items():
+            student = self.students[student_id]
+            names[desk] = student.get_name_for_pdf()
             photo = QPixmap(student.photo_path) if student.photo_path else QPixmap()
-            full_name, name_area, name_flags = self._place_for_name(
-                painter, full_name, x, y, inner_size, not photo.isNull())
-
             if not photo.isNull():
-                scaled = photo.scaled(
-                    inner_size - 12, name_area.top() - y - 14,
-                    Qt.KeepAspectRatio, Qt.SmoothTransformation
-                )
-                painter.drawPixmap(x + (inner_size - scaled.width()) // 2, y + 6, scaled)
+                shapes[desk] = photo.width() / photo.height()  # not the photo: all of them could fill the memory
+        for desk, name in names.items():
+            places[desk] = seats[desk].place_name(painter, name, shapes.get(desk))
+        largest_size = common_size([place.font.pointSize() for place in places.values() if place])
 
-            painter.drawText(name_area, name_flags, full_name)
-
-    def _place_for_name(self, painter, name, x, y, cell_size, has_photo):
-        """Set the font for a name in the PDF. Returns (the name, its rectangle, flags for drawText)."""
-        def lower_part(share):
-            top = round(cell_size * (1 - share)) + 2
-            return QRect(x + 5, y + top, cell_size - 10, cell_size - top - 5)
-
-        # A long name in a small seat gets more room, then a tiny font, and at last line breaks inside words.
-        normal, large = lower_part(0.35), lower_part(0.55 if has_photo else 1)
-        words = Qt.AlignCenter | Qt.TextWordWrap
-        for area, sizes, flags in ((normal, range(12, 5, -1), words),
-                                   (large, range(12, 5, -1), words),
-                                   (large, (5, 4), words),
-                                   (large, (4,), words | Qt.TextWrapAnywhere)):
-            fonts = [QFont("Arial", size, QFont.Bold) for size in sizes]
-            if set_fitting_font(painter, name, area, fonts, flags):
-                return name, area, flags
-        # Only a very long name in a tiny seat gets here. Three dots show that something is missing.
-        length = len(name)
-        while length > 1 and not set_fitting_font(painter, name[:length] + "...", area, fonts, flags):
-            length -= 1
-        return name[:length] + "...", area, flags
-
-    def _draw_seat_label(self, painter, x, y, cell_size, number):
-        """Draw the number of an empty seat. In a tiny seat, the word "Seat" is left out."""
-        rect = QRect(x + 5, y + 5, cell_size - 10, cell_size - 10)
-        fonts = [QFont("Arial", size) for size in range(max(6, min(14, cell_size // 8)), 3, -1)]
-        text = f"Seat {number}"
-        if not set_fitting_font(painter, text, rect, fonts, Qt.AlignCenter):
-            text = str(number)
-            set_fitting_font(painter, text, rect, fonts, Qt.AlignCenter)
-        painter.setPen(Qt.gray)
-        painter.drawText(rect, Qt.AlignCenter, text)
+        for number, desk in enumerate(self.desks, 1):
+            if desk not in names:
+                painter.setPen(Qt.gray)
+                place = seats[desk].place_number(painter, number)
+            else:
+                painter.setPen(Qt.black)
+                place = places[desk]
+                if place and place.font.pointSize() > largest_size:
+                    place = seats[desk].place_name(painter, names[desk], shapes.get(desk), largest_size)
+            if place is None:
+                continue  # not even one letter fits
+            if place.photo_area:
+                area = place.photo_area
+                photo = QPixmap(self.students[self.seating_arrangement[desk]].photo_path)
+                scaled = photo.scaled(area.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                painter.drawPixmap(area.x() + (area.width() - scaled.width()) // 2, area.y(), scaled)
+            place.draw_text(painter)
 
     def save_class_data(self):
         """Save the class. Returns False if the changes made here are not saved; the user knows it then.

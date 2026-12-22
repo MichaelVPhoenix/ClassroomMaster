@@ -6,8 +6,7 @@
 
 The room editor is built: "Edit Room" places desks freely, for example in islands. The room now has a size of its own, and the PDF export asks for the page.
 Desks can be rotated in steps of 15 degrees.
-All of this is in both `ClassroomMaster.exe` files (here and in `dist/`), built on 2026-12-22 at 22:40.
-The code is committed.
+All of this is in both `ClassroomMaster.exe` files (here and in `dist/`), built on 2026-12-22 at 23:20. So are the larger and better placed names in the PDF.
 
 49 bugs are fixed. There are no known open bugs.
 
@@ -16,10 +15,11 @@ After that, older versions cannot open some or all classes. To go back, use a pr
 
 | Program | What it cannot open | Classes from just before the next version |
 |---|---|---|
+| `ClassroomMaster_old_2026-12-22_22-40.exe` (smaller names in the PDF) | none, the format is the same | not needed |
 | `ClassroomMaster_old_2026-12-22_21-43.exe` (no rotating) | classes with a rotated desk, or one between two steps | `classes_backup_2026-12-22_22-45` |
 | `ClassroomMaster_old_2026-12-22.exe` (no room editor) | all classes in the new format | `classes_backup_2026-12-22` |
 
-Both show an error then and change nothing. Changes made after a backup are not in it.
+The last two show an error then and change nothing. Changes made after a backup are not in it.
 
 **Do not start `ClassroomMaster_old_2025-09-03.exe`.** Those are backups of the old version, with all the old bugs.
 They must never open a converted class. From reading their code (not tried): they do not refuse it,
@@ -29,7 +29,7 @@ Delete them when the new one has proved itself.
 | | |
 |---|---|
 | Last update on `master` | 2026-12-22 |
-| Tests | 446 pass, no expected failures |
+| Tests | 497 pass, no expected failures |
 | Open bugs | none known, see [KNOWN_ISSUES.md](KNOWN_ISSUES.md) |
 
 ## Is the data safe?
@@ -66,7 +66,7 @@ Excel removes leading zeros from student IDs ("00123" becomes "123"). The app no
 | Seat numbers | 1, 2, 3 in reading order (before: "2-3") |
 | Student photos, auto-assign from a folder | Works |
 | Import from HTML (Set List, Tutor List) | Works for the current school exports |
-| Export to PDF | Works. Long names get a smaller font. Very long ones can end in three dots. New: first asks for the page (automatic, portrait or landscape; A4 or A3). The new page window is tested automatically and in the `.exe` |
+| Export to PDF | Works. First asks for the page (automatic, portrait or landscape; A4 or A3), tested automatically and in the `.exe`. New: larger names (up to 14 pt, the same size for most), in the middle of the desk or below the photo, clear of the lines, also in rotated desks. A preferred name that only repeats the first name is left out. Long names get a smaller font and can take space from the photo. Very long ones can end in three dots. Tested automatically, and pages exported with the `.exe` and made-up classes looked right. **Not yet printed on paper, or tried with your classes** |
 | Automatic saving | Works |
 | Editing class files in Excel | The app no longer overwrites them silently. Leading zeros are restored where a seat shows them (see above). The new questions are **not yet tried on screen** |
 
@@ -74,8 +74,9 @@ Excel removes leading zeros from student IDs ("00123" becomes "123"). The app no
 
 - Classes and the log are now kept next to the program, however it is started. So the `.exe` here and the one in `dist/` show different classes. If you move the program folder, you may have to assign photos again.
 - Classes imported earlier keep their old names. Some imported names are now different (they are correct now), so importing such a class again creates a second class beside the old one.
-- Seats on the screen are now square, as in the PDF (only in the code so far).
+- Seats on the screen are now square, as in the PDF.
 - Names and photos stay upright on rotated desks. They get less space there, so long names get smaller.
+- With many photos the PDF export takes a little longer than before: about 3 seconds for 30 large photos (1.6 before).
 - Seat numbers still go by place, top to bottom. In a slanted island their order can look unusual.
 - Old classes are converted when saved. Their aisles become half a desk wide, somewhat wider than before.
 - Importing over a class still replaces its room, after a question.
@@ -88,14 +89,17 @@ Excel removes leading zeros from student IDs ("00123" becomes "123"). The app no
 
 ## Next steps
 
-1. Try the room editor (also rotating and the room size), the PDF page window and drag and drop with a real mouse.
-2. Try the new questions: change a class file in Excel, then drag a student onto a seat and answer "No".
-3. Load classes directly from iSAMS: see [ISAMS_PLAN.md](ISAMS_PLAN.md). First send the questions in it to the school's iSAMS administrator.
+1. Export one of your classes to PDF and print it, to check the names.
+2. Try the room editor (also rotating and the room size), the PDF page window and drag and drop with a real mouse.
+3. Try the new questions: change a class file in Excel, then drag a student onto a seat and answer "No".
+4. Load classes directly from iSAMS: see [ISAMS_PLAN.md](ISAMS_PLAN.md). First send the questions in it to the school's iSAMS administrator.
 
 ## Recent changes
 
 Newest first. The `docs-updater` agent adds a line after each update.
 
+- 2026-12-22: `.exe` with the larger names in the PDF built and put in place. Tried in a real window with made-up students: import, an old class with room change and PDF, rotated desks with photos and PDF. No app code changed.
+- 2026-12-22: Names in the PDF are larger and placed better, also in rotated desks. New file `pdf_seat.py`. 497 tests pass.
 - 2026-12-22: `.exe` with rotating built and put in place. Tried in a real window with made-up students: import, opening an old class and one with rotated desks, rotating with button and key, PDF. The `.exe` before it refuses a class with rotated desks and leaves its files alone. Both `classes` folders backed up first. No app code changed.
 - 2026-12-22: Desks can be rotated in steps of 15 degrees. Seats on screen are square now. 446 tests pass.
 - 2026-12-22: `.exe` with the room editor, room size and PDF page choice built and put in place. Tried in a real window with made-up students: import, opening an old class, Edit Room, PDF. Both `classes` folders backed up first. No app code changed.
@@ -109,7 +113,3 @@ Newest first. The `docs-updater` agent adds a line after each update.
 - 2026-12-22: First full code review, 108 tests, three checking agents with a hook, this documentation, `.gitignore` for pupils' data, requirements files. No app code changed.
 - Not dated: Aisles between seats added in `ClassTab.py`.
 - 2025-09-03: Opening a class fixed, better PDF file names, clean-up (`a360faa`).
-- 2025-09-02: Class size and top margin in the PDF, button to unseat a student, PDF export fix, Tutor List import, grid size kept when reopening.
-- 2025-08-30: Better seating logic.
-- 2025-08-29: Better saving, photos matched by student ID.
-- 2025-08-28: First version.

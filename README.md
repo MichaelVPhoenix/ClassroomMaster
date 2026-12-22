@@ -87,6 +87,7 @@ project_root/
 ├── WelcomeTab.py            # Home tab
 ├── ClassTab.py              # One class: students, seats, PDF, saving
 ├── SeatWidget.py            # One seat
+├── pdf_seat.py              # Places names and photos in the PDF
 ├── RoomEditor.py            # "Edit Room" window
 ├── room.py                  # Where desks stand, room size, ready-made layouts
 ├── Student.py               # Student data

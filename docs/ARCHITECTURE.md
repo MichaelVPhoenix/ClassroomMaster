@@ -13,6 +13,7 @@ A PyQt5 desktop app without a database or network access. Each class is a folder
 | `RoomEditor.py` | The "Edit Room" window: `RoomEditor` (dialog), `RoomView` (floor, undo), `DeskItem` (one desk) |
 | `room.py` | Places and angles of desks, size of the floor: layouts, free places, touching and rotating desks, centring. No window code |
 | `PdfDialog.py` | Asks for the page of the PDF: orientation and paper |
+| `pdf_seat.py` | Where the name, photo or number goes inside a seat in the PDF, also in a rotated desk: `PdfSeat`, `Place`, `common_size()`. Draws nothing on the screen |
 | `SeatWidget.py` | One seat: draws the photo and name, reports clicks, drags and drops |
 | `class_storage.py` | Reads and writes classes. Decides folders and checks names |
 | `Student.py` | The data of one student |
@@ -25,6 +26,7 @@ ClassroomMaster -> MainWindow -> WelcomeTab
                               -> ClassTab -> SeatWidget, StudentDialog -> Student
                                           -> RoomEditor -> class_storage
                                           -> PdfDialog
+                                          -> pdf_seat
                               -> NewClassDialog, HelpDialog
                               -> ImportClassDialog -> html_parser
 MainWindow, WelcomeTab, ClassTab, NewClassDialog -> class_storage
@@ -79,7 +81,7 @@ classes/<class name made safe for Windows, with " (2)" and so on if taken>/
 4. **Save:** almost every change calls `save_class_data()`, which uses `class_storage.save()`. Closing a tab saves again. Apart from the room editor there is no undo, so wrong data in memory reaches the disk at once.
 5. **Changed by another program:** before saving, `save_class_data()` compares the files on disk (`class_storage.read_files()`) with what the tab last read or wrote. If they differ, `may_replace_changed_files()` decides. With nothing new in the app, the files are kept and `MainWindow.reload_class()` replaces the tab with a freshly loaded one. Otherwise, or if the files are damaged or missing, the user is asked. The reload waits until open dialogs are closed.
 6. **Edit the room:** `ClassTab.edit_room()` opens `RoomEditor` on a copy of the desks, angles and seating. Undo and Cancel work only there. After "Done", `get_room()` returns (room size, sorted desks, {desk: angle}, {desk: student ID}), with the desks where they stand on the floor. If something changed, the tab rebuilds and saves. Layouts are put in the middle of the floor, which grows if needed. Copying another class reads its desks, angles and room size with `class_storage.load()`. Desks move in half desks (`shift()` in `room.py`), rotated ones in eighths of a desk (`room.FINE_STEP`). "Rotate" turns the selected desks around their middle by 15 degrees (`room.TURN`, `turned()`).
-7. **PDF:** `ClassTab.export_to_pdf()` asks for the page with `PdfDialog`, then for the file. `pdf_seat_size()` gives the largest square seat that fits the page; "Automatic" takes the orientation where it is larger. `draw_plan()` draws only the part of the floor with desks, with rotated desks at their angle and names upright. The page choice is kept in `ClassTab.pdf_page` and not saved.
+7. **PDF:** `ClassTab.export_to_pdf()` asks for the page with `PdfDialog`, then for the file. `pdf_seat_size()` gives the largest square seat that fits the page; "Automatic" takes the orientation where it is larger. `draw_plan()` draws only the part of the floor with desks: first all frames, rotated desks at their angle, then the contents, upright. A `PdfSeat` per desk finds the place of each, clear of the lines. Names are up to 14 pt, and `common_size()` gives most of them the same size. `Student.get_name_for_pdf()` leaves out a preferred name that repeats the first name. Only the shapes of the photos are kept in memory, and each photo is loaded again just before it is drawn. The page choice is kept in `ClassTab.pdf_page` and not saved.
 
 ## Import
 
