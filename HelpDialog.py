@@ -68,7 +68,7 @@ class HelpDialog(QDialog):
                 <li><strong>Click "Create New Class"</strong> on the Home tab or use File &gt; New Class</li>
                 <li><strong>Enter a class name</strong> (avoid special characters like / \\ : * ? " &lt; &gt; |)</li>
                 <li><strong>Set initial grid size</strong> - choose rows and columns for your classroom layout
-                    <ul><li>You can change this later if needed. The app asks before anyone loses a seat</li>
+                    <ul><li>You can move, add and remove desks later with "Edit Room"</li>
                     <li>Consider your actual classroom layout when choosing dimensions</li></ul>
                 </li>
                 <li><strong>Click OK</strong> - your new class tab will open automatically</li>
@@ -136,11 +136,16 @@ class HelpDialog(QDialog):
                 <li>This works best when you have fewer students than available seats</li>
             </ol>
 
-            <h3>Aisles</h3>
+            <h2>Editing the Room</h2>
+            <p>Click "Edit Room" to place the desks as they really stand, for example in islands:</p>
             <ol>
-                <li><strong>Click "Aisle Settings"</strong> to leave gaps between the seats</li>
-                <li><strong>Enter the columns or rows</strong> after which there is an aisle. <code>2, 4</code> means one after the second and one after the fourth</li>
-                <li><strong>Click "Apply"</strong> - the aisles also appear in the PDF. Clear a field to remove its aisles</li>
+                <li><strong>Start from a layout:</strong> Choose rows, pairs, islands or a U-shape and click "Use This Layout". Or copy the room of another class</li>
+                <li><strong>Set the room size:</strong> Up to 50 desks wide and deep. The seating plan and the PDF show only the part with desks in it</li>
+                <li><strong>Move desks:</strong> Drag a desk, or use the arrow keys. Desks snap into place in steps of half a desk</li>
+                <li><strong>Move an island:</strong> Double-click one of its desks to select all of it, then drag it. Or drag a frame around the desks</li>
+                <li><strong>Add a desk:</strong> Double-click the floor, or click "Add Desk"</li>
+                <li><strong>Remove desks:</strong> Select them and press Delete. The app asks before anyone loses a seat</li>
+                <li><strong>Click "Done"</strong> - students stay at their desk, and the PDF shows the same room. "Undo" takes back one step, "Cancel" everything</li>
             </ol>
 
             <h2>Opening Existing Classes</h2>
@@ -165,7 +170,7 @@ class HelpDialog(QDialog):
                 <li><strong>Choose which class to import</strong> from the list that appears</li>
                 <li><strong>Review the preview</strong> showing student count and suggested grid size</li>
                 <li><strong>Click "Import Class"</strong> to create the new class with student data</li>
-                <li>If there is already a class with this name, the app asks before it replaces the students, seating plan and aisles</li>
+                <li>If there is already a class with this name, the app asks before it replaces the students, seating plan and room</li>
             </ol>
 
             <div class="tip">
@@ -201,6 +206,7 @@ class HelpDialog(QDialog):
             <h2>Exporting Seating Plans</h2>
             <ol>
                 <li><strong>Click "Export to PDF"</strong> in any class tab</li>
+                <li><strong>Choose the page:</strong> Portrait, landscape, or automatic for the largest seats. A3 paper suits large rooms</li>
                 <li><strong>Choose where to save</strong> the PDF file</li>
                 <li><strong>The PDF includes:</strong>
                     <ul>

@@ -19,6 +19,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import room
 from Student import Student
 
 MIN_GRID_SIZE = 1
@@ -29,6 +30,9 @@ INVALID_NAME_CHARACTERS = '/\\:*?"<>|'
 DELETED = re.compile(r"\.deleted \d+")  # name of a folder that is just being deleted; the app gives it to no class
 CLASS_FILES = ("settings.json", "students.csv", "seating_arrangement.csv")
 STUDENT_COLUMNS = ['student_id', 'name', 'surname', 'preferred_name', 'photo_path']
+SEAT_COLUMNS = ['desk_row', 'desk_col', 'student_id']
+# Saved as the number of rows. Versions without the room editor would misread the desks. They stop at this text and show it.
+NEWER_VERSION = "This class was saved by a newer version of ClassroomMaster."
 
 
 class ClassFileError(Exception):
@@ -37,15 +41,13 @@ class ClassFileError(Exception):
 
 @dataclass
 class ClassData:
-    """Everything that is saved for one class. Rows, columns and aisles are counted from 0."""
+    """Everything that is saved for one class. room.py explains the places of the desks."""
     class_name: str
-    rows: int = DEFAULT_ROWS
-    cols: int = DEFAULT_COLS
+    desks: list = field(default_factory=lambda: list(room.grid(DEFAULT_ROWS, DEFAULT_COLS).values()))  # [(row, col)]
     photo_folder_path: str = ""
-    aisle_after_cols: list = field(default_factory=list)     # e.g. [1, 3] -> aisle after the 2nd and 4th column
-    aisle_after_rows: list = field(default_factory=list)
     students: dict = field(default_factory=dict)             # {student_id: Student}
-    seating_arrangement: dict = field(default_factory=dict)  # {(row, col): student_id}
+    seating_arrangement: dict = field(default_factory=dict)  # {desk: student_id}
+    room_size: tuple = None                                  # (depth, width) of the floor, None before it is chosen
     ignored_seats: list = field(default_factory=list)        # not saved: texts for the seats load() had to leave out
 
 
@@ -190,23 +192,17 @@ def load(folder):
         raise ClassFileError(f"Missing in its folder: {', '.join(missing)}\n\nPlease put this back, for example "
                              "from a backup or the Recycle Bin.")
     settings = _read_settings(folder)
-    try:
-        rows, cols = (min(max(int(settings.get(key, default)), MIN_GRID_SIZE), MAX_GRID_SIZE)
-                      for key, default in (('rows', DEFAULT_ROWS), ('cols', DEFAULT_COLS)))
-        aisle_after_cols, aisle_after_rows = (sorted({int(n) for n in settings.get(key, []) if int(n) >= 0})
-                                              for key in ('aisle_after_cols', 'aisle_after_rows'))
-    except (TypeError, ValueError) as e:
-        raise ClassFileError(f"settings.json is damaged: {e}")
-    seat_lines = _read_csv(folder / "seating_arrangement.csv")[1:]
+    header, *seat_lines = _read_csv(folder / "seating_arrangement.csv") or [[]]
+    old_desks = None if header == SEAT_COLUMNS else _desks_in_rows(settings)
     students = load_students(folder, seated_ids={line[2] for line in seat_lines if len(line) > 2})
-    seating_arrangement, ignored_seats = _seats(folder, seat_lines, students, rows, cols)
+    desks, seating_arrangement, ignored_seats = _seats(folder, seat_lines, students, old_desks)
+    if not desks:
+        raise ClassFileError("seating_arrangement.csv contains no desks.")
     return ClassData(
         class_name=_saved_name(folder),
-        rows=rows,
-        cols=cols,
+        desks=desks,
+        room_size=_room_size(settings.get('room_size')),
         photo_folder_path=str(settings.get('photo_folder_path') or ''),
-        aisle_after_cols=aisle_after_cols,
-        aisle_after_rows=aisle_after_rows,
         students=students,
         seating_arrangement=seating_arrangement,
         ignored_seats=ignored_seats,
@@ -259,22 +255,57 @@ def _with_leading_zeros(students, seated_ids, repeated_ids):
     return {student.student_id: student for student in students.values()}
 
 
-def _seats(folder, lines, students, rows, cols):
-    """({(row, col): student_id}, texts for the lines left out because they fit no student or no free seat)"""
-    seats, ignored = {}, []
+def _room_size(saved):
+    """(depth, width) of the floor. None if it is not saved or makes no sense: no desk depends on it."""
+    if (isinstance(saved, list) and len(saved) == 2
+            and all(type(length) is int and room.DESK <= length <= room.MAX_SIZE for length in saved)):
+        return tuple(saved)
+    return None
+
+
+def _desks_in_rows(settings):
+    """{(row, col): desk} of a class saved before the room editor existed. Its settings hold rows, columns and aisles."""
+    if settings.get('rows') == NEWER_VERSION:
+        raise ClassFileError("The first line of seating_arrangement.csv is damaged, or a very old version of the program "
+                             "has saved this class since. Please restore an older version of the file. "
+                             f"Its first line must be: {','.join(SEAT_COLUMNS)}")
+    try:
+        rows, cols = (min(max(int(settings.get(key, default)), MIN_GRID_SIZE), MAX_GRID_SIZE)
+                      for key, default in (('rows', DEFAULT_ROWS), ('cols', DEFAULT_COLS)))
+        aisles = [{int(n) for n in settings.get(key, []) if int(n) >= 0}
+                  for key in ('aisle_after_rows', 'aisle_after_cols')]
+    except (TypeError, ValueError) as e:
+        raise ClassFileError(f"settings.json is damaged: {e}")
+    return room.grid(rows, cols, *aisles)
+
+
+def _seats(folder, lines, students, old_desks=None):
+    """(sorted desks, {desk: student_id}, texts for the lines left out because they fit no student or no free desk)
+
+    Every line is a desk, with an empty student ID if nobody sits there.
+    old_desks: {(row, col): desk} of a class saved in rows and columns. Its lines are only the taken seats.
+    """
+    desks, seats, ignored = list((old_desks or {}).values()), {}, []
     for line in lines:
+        student_id = line[2] if len(line) > 2 else ''
         try:
-            row, col, student_id = int(line[0]), int(line[1]), line[2]
+            desk = int(line[0]), int(line[1])
         except (IndexError, ValueError):
-            row = col = student_id = None
-        if (student_id in students and student_id not in seats.values()
-                and (row, col) not in seats and 0 <= row < rows and 0 <= col < cols):
-            seats[(row, col)] = student_id
+            desk = None
+        if old_desks is not None:
+            desk = old_desks.get(desk)
+        elif desk and min(desk) >= 0 and max(desk) <= room.MAX_SIZE - room.DESK and room.is_free(desk, desks):
+            desks.append(desk)
+            if not student_id:
+                continue
+        else:
+            desk = None
+        if desk and desk not in seats and student_id in students and student_id not in seats.values():
+            seats[desk] = student_id
         else:
             logging.warning(f"Ignored in seating_arrangement.csv of '{folder.name}': {line}")
-            ignored.append(f"Line: {','.join(line)}" if student_id is None
-                           else f"Seat {row + 1}-{col + 1}: student ID {student_id}")
-    return seats, ignored
+            ignored.append(f"Student ID {student_id}" if student_id else f"Line: {','.join(line)}")
+    return sorted(desks), seats, ignored
 
 
 def _saved_name(folder):
@@ -335,18 +366,16 @@ def file_contents(data):
     """What save() writes for this class: {file name: content}."""
     settings = {
         'class_name': data.class_name,
-        'rows': data.rows,
-        'cols': data.cols,
+        'rows': NEWER_VERSION,
+        'room_size': data.room_size,
         'photo_folder_path': data.photo_folder_path,
-        'aisle_after_cols': data.aisle_after_cols,
-        'aisle_after_rows': data.aisle_after_rows,
     }
     students = [[student.to_dict()[column] for column in STUDENT_COLUMNS] for student in data.students.values()]
-    seats = [[row, col, student_id] for (row, col), student_id in data.seating_arrangement.items()]
+    seats = [[*desk, data.seating_arrangement.get(desk, '')] for desk in sorted(data.desks)]
     # The order matters if replacing stops halfway: seats without a student or place are ignored when loading.
     return {
         "students.csv": _csv_text(STUDENT_COLUMNS, students).encode('utf-8'),
-        "seating_arrangement.csv": _csv_text(['row', 'col', 'student_id'], seats).encode('utf-8'),
+        "seating_arrangement.csv": _csv_text(SEAT_COLUMNS, seats).encode('utf-8'),
         "settings.json": json.dumps(settings, indent=2).encode('utf-8'),
     }
 

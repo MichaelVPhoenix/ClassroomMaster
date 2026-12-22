@@ -4,27 +4,17 @@ from PyQt5.QtCore import Qt, QRect, QEvent, QThread, QTimer, pyqtSignal
 from PyQt5.QtGui import QPixmap, QFont, QPainter, QPen
 from PyQt5.QtPrintSupport import QPrinter
 from PyQt5.QtWidgets import (
-    QAbstractItemView, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QPushButton,
-    QLabel, QSpinBox, QDialog, QFileDialog, QMessageBox,
+    QAbstractItemView, QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
+    QLabel, QDialog, QFileDialog, QMessageBox,
     QListWidget, QListWidgetItem, QScrollArea, QGroupBox,
-    QSizePolicy, QSplitter, QFrame, QInputDialog, QLineEdit
+    QSizePolicy, QSplitter, QInputDialog
 )
 import class_storage
-from class_storage import MAX_GRID_SIZE, MIN_GRID_SIZE
-from SeatWidget import SeatWidget, drag_student, set_fitting_font
+import room
+from PdfDialog import LARGEST_SEATS, ORIENTATIONS, PAPERS, PdfDialog
+from RoomEditor import RoomEditor
+from SeatWidget import STEP_HEIGHT, STEP_WIDTH, SeatWidget, drag_student, set_fitting_font
 from StudentDialog import StudentDialog
-
-
-class GridSizeBox(QSpinBox):
-    """A number box for the grid size, which must not change by accident."""
-
-    def __init__(self):
-        super().__init__()
-        self.setRange(MIN_GRID_SIZE, MAX_GRID_SIZE)
-        self.setKeyboardTracking(False)  # typing "10" counts when it is finished, not already at the "1"
-
-    def wheelEvent(self, event):
-        event.ignore()
 
 
 class StudentList(QListWidget):
@@ -67,31 +57,25 @@ class ClassTab(QWidget):
         self.reload_timer.timeout.connect(self.reload)
         self.folder = folder  # identifies the class, unlike its name
         self.class_name = data.class_name
-        self.rows = data.rows
-        self.cols = data.cols
+        self.room_size = data.room_size  # None if the user has not chosen it
+        self.desks = data.desks  # [(row, col)], sorted; room.py explains the numbers
         self.students = data.students  # {student_id: Student}
-        self.seating_arrangement = data.seating_arrangement  # {(row, col): student_id}
+        self.seating_arrangement = data.seating_arrangement  # {desk: student_id}
         self.ignored_seats = data.ignored_seats  # texts for the seats that could not be read
         self.photo_folder_path = data.photo_folder_path
-        self.aisle_after_cols = data.aisle_after_cols   # e.g. [1, 3] -> aisle after col 1 and col 3
-        self.aisle_after_rows = data.aisle_after_rows   # e.g. [2]    -> aisle after row 2
-        self.aisle_col_width = 18    # pixels wide for path separator
-        self.aisle_row_height = 18   # pixels tall for path separator
         self.student_list = StudentList()
-        self.rows_spinbox = GridSizeBox()
-        self.cols_spinbox = GridSizeBox()
         self.photo_path_label = QLabel(
             f"Folder: {self.photo_folder_path}" if self.photo_folder_path else "No folder selected")
         self.scroll_area = QScrollArea()
-        self.grid_widget = QWidget()
-        self.grid_layout = QGridLayout(self.grid_widget)
-        self.seat_widgets = {}
+        self.room_widget = QWidget()  # exactly as large as the room
+        self.seat_widgets = {}  # {desk: SeatWidget}
         self.selected_student_id = None
+        self.pdf_page = (LARGEST_SEATS, "A4")  # chosen last; not saved
 
         self.installEventFilter(self)
         self.setup_ui()
         self.update_student_list()
-        self.rebuild_grid()
+        self.rebuild_room()
         logging.info(f"Opened class '{self.class_name}': {len(self.students)} students, "
                      f"{len(self.seating_arrangement)} of them seated.")
 
@@ -101,24 +85,6 @@ class ClassTab(QWidget):
 
         # Top Controls
         controls_layout = QHBoxLayout()
-
-        # Grid Size
-        grid_group = QGroupBox("Grid Size")
-        grid_group.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        grid_group.setMaximumHeight(80)
-        grid_layout = QHBoxLayout(grid_group)
-        grid_layout.addWidget(QLabel("Rows:"))
-
-        self.rows_spinbox.setValue(self.rows)
-        self.rows_spinbox.valueChanged.connect(self.on_grid_changed)
-        grid_layout.addWidget(self.rows_spinbox)
-
-        grid_layout.addWidget(QLabel("Columns:"))
-
-        self.cols_spinbox.setValue(self.cols)
-        self.cols_spinbox.valueChanged.connect(self.on_grid_changed)
-        grid_layout.addWidget(self.cols_spinbox)
-        controls_layout.addWidget(grid_group)
 
         # Photo Settings
         photo_group = QGroupBox("Photo Settings")
@@ -152,9 +118,9 @@ class ClassTab(QWidget):
         export_pdf_btn = QPushButton("Export to PDF")
         export_pdf_btn.clicked.connect(self.export_to_pdf)
         actions_layout.addWidget(export_pdf_btn)
-        aisle_btn = QPushButton("Aisle Settings")
-        aisle_btn.clicked.connect(self.open_aisle_settings)
-        actions_layout.addWidget(aisle_btn)
+        room_btn = QPushButton("Edit Room")
+        room_btn.clicked.connect(self.edit_room)
+        actions_layout.addWidget(room_btn)
         controls_layout.addWidget(actions_group)
 
         layout.addLayout(controls_layout)
@@ -189,9 +155,10 @@ class ClassTab(QWidget):
         left_layout.addWidget(self.student_list)
         main_splitter.addWidget(left_widget)
 
-        # Right: Seating Grid
-        self.grid_layout.setSpacing(2)
-        self.scroll_area.setWidget(self.grid_widget)
+        # Right: the room, in the middle of the space there is
+        floor = QWidget()
+        QVBoxLayout(floor).addWidget(self.room_widget, 0, Qt.AlignCenter)
+        self.scroll_area.setWidget(floor)
         self.scroll_area.setWidgetResizable(True)
         main_splitter.addWidget(self.scroll_area)
         main_splitter.setSizes([300, 700])
@@ -222,212 +189,48 @@ class ClassTab(QWidget):
         saved = self.save_class_data()
         self.clear_selection()
         if saved:
-            self.show_status(f"Removed {self.students[student_id].get_full_name()} from seat {row + 1}-{col + 1}.")
+            self.show_status(f"Removed {self.students[student_id].get_full_name()} from seat {self.seat_widgets[(row, col)].number}.")
         return saved
 
     def find_seat(self, student_id):
-        """(row, col) of this student, or None without a seat."""
+        """The desk (row, col) of this student, or None without a seat."""
         return next((seat for seat, sid in self.seating_arrangement.items() if sid == student_id), None)
 
-    def on_grid_changed(self):
-        """A grid size box has a new value: resize the grid, but never unseat anyone without asking."""
-        rows, cols = self.rows_spinbox.value(), self.cols_spinbox.value()
-        outside = [(r, c) for r, c in self.seating_arrangement if r >= rows or c >= cols]
-        if outside:
-            names = [self.students[self.seating_arrangement[seat]].get_full_name() for seat in outside]
-            shown = "\n".join(f"• {name}" for name in names[:10])
-            more = f"\n... and {len(names) - 10} more" if len(names) > 10 else ""
-            reply = QMessageBox.question(
-                self, "Make Grid Smaller",
-                f"In a grid of {rows} rows × {cols} columns these students lose their seat:\n\n{shown}{more}\n\n"
-                "They stay in the class. Make the grid smaller?",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No
-            )
-            if reply != QMessageBox.Yes:
-                self.show_grid_size()
-                return
-            for seat in outside:
-                del self.seating_arrangement[seat]
+    def edit_room(self):
+        """Let the user move, add and remove desks."""
+        names = {student_id: student.get_full_name() for student_id, student in self.students.items()}
+        editor = RoomEditor(self.room_size, self.desks, self.seating_arrangement, names, self.folder, self)
+        changed = editor.exec_() == QDialog.Accepted and editor.is_changed()
+        new_room = editor.get_room()
+        editor.deleteLater()
+        if not changed:
+            return
+        self.room_size, self.desks, self.seating_arrangement = new_room
+        self.rebuild_room()
+        if self.save_class_data():
+            self.show_status(f"The room has {len(self.desks)} desks now.")
 
-        logging.info(f"Updating grid: {self.rows}x{self.cols} → {rows}x{cols}")
-        self.rows, self.cols = rows, cols
-        self.rebuild_grid()
-        self.save_class_data()
-
-    def show_grid_size(self):
-        """Show the current grid size in the boxes again, without triggering a change."""
-        for box, value in ((self.rows_spinbox, self.rows), (self.cols_spinbox, self.cols)):
-            box.blockSignals(True)
-            box.setValue(value)
-            box.blockSignals(False)
-
-    def rebuild_grid(self):
-        """Create all seats and aisles anew and seat the students again."""
-        self.create_grid()
+    def rebuild_room(self):
+        """Create all seats anew and seat the students again."""
+        logging.info(f"Creating {len(self.desks)} seats.")
+        for seat in self.seat_widgets.values():
+            seat.hide()  # Qt deletes them later
+            seat.deleteLater()
+        self.seat_widgets = {}
+        # Only the part of the room with desks in it, so that nobody has to scroll past an empty floor.
+        first_row, first_col = min(row for row, _ in self.desks), min(col for _, col in self.desks)
+        for number, (row, col) in enumerate(self.desks, 1):
+            seat = SeatWidget(row, col, number, self.room_widget)
+            seat.seat_clicked.connect(self.seat_clicked)
+            seat.student_dropped.connect(self.drop_student)
+            seat.remove_requested.connect(self.remove_student_from_seat)
+            seat.move((col - first_col) * STEP_WIDTH, (row - first_row) * STEP_HEIGHT)
+            seat.show()  # needed for new seats in a room that is already visible
+            self.seat_widgets[(row, col)] = seat
+        depth, width = room.size(self.desks)
+        self.room_widget.setFixedSize(width * STEP_WIDTH, depth * STEP_HEIGHT)
         self.apply_seating_arrangement()
         self.clear_selection()
-
-    def _make_aisle_widget(self, orientation='col'):
-        """Create a thin coloured separator widget representing a walking path."""
-        sep = QFrame(self.grid_widget)
-        if orientation == 'col':
-            sep.setFrameShape(QFrame.VLine)
-            sep.setMinimumWidth(self.aisle_col_width)
-            sep.setMaximumWidth(self.aisle_col_width)
-            sep.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
-        else:
-            sep.setFrameShape(QFrame.HLine)
-            sep.setMinimumHeight(self.aisle_row_height)
-            sep.setMaximumHeight(self.aisle_row_height)
-            sep.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        sep.setStyleSheet("""
-            QFrame {
-                background-color: #e8f4fd;
-                border: 1px dashed #90caf9;
-                border-radius: 2px;
-            }
-        """)
-        return sep
-
-    def visible_aisles(self):
-        """The aisles between two seats of the grid: (after these columns, after these rows).
-
-        When the grid shrinks, the others stay in the lists, so they are back if it grows again.
-        "Apply" in the aisle settings removes them: from then on only the aisles shown there exist.
-        """
-        return ([c for c in self.aisle_after_cols if c < self.cols - 1],
-                [r for r in self.aisle_after_rows if r < self.rows - 1])
-
-    def _col_to_grid_col(self, col):
-        """Map a logical seat column to its physical grid column (accounting for aisle columns)."""
-        offset = sum(1 for ac in self.aisle_after_cols if ac < col)
-        return col + offset
-
-    def _row_to_grid_row(self, row):
-        """Map a logical seat row to its physical grid row (accounting for aisle rows)."""
-        offset = sum(1 for ar in self.aisle_after_rows if ar < row)
-        return row + offset
-
-    def create_grid(self):
-        """Destroy old grid and create new seat widgets, inserting aisle separators."""
-        logging.info(f"Creating {self.rows}x{self.cols} grid.")
-        # Clear old widgets (seats and aisles). Qt deletes them later, so hide them now.
-        self.seat_widgets.clear()
-        while self.grid_layout.count():
-            widget = self.grid_layout.takeAt(0).widget()
-            if widget:
-                widget.hide()
-                widget.deleteLater()
-
-        aisle_cols, aisle_rows = self.visible_aisles()
-
-        # Insert aisle column separators
-        for ac in aisle_cols:
-            phys_col = self._col_to_grid_col(ac + 1) - 1
-            for row in range(self.rows):
-                phys_row = self._row_to_grid_row(row)
-                aisle_w = self._make_aisle_widget('col')
-                self.grid_layout.addWidget(aisle_w, phys_row, phys_col)
-
-        # Insert aisle row separators
-        for ar in aisle_rows:
-            phys_row = self._row_to_grid_row(ar + 1) - 1
-            for col in range(self.cols):
-                phys_col = self._col_to_grid_col(col)
-                aisle_w = self._make_aisle_widget('row')
-                self.grid_layout.addWidget(aisle_w, phys_row, phys_col)
-
-        # Create seat widgets at their physical positions
-        for row in range(self.rows):
-            for col in range(self.cols):
-                seat = SeatWidget(row, col, self.grid_widget)
-                seat.seat_clicked.connect(self.seat_clicked)
-                seat.student_dropped.connect(self.drop_student)
-                seat.remove_requested.connect(self.remove_student_from_seat)
-                phys_row = self._row_to_grid_row(row)
-                phys_col = self._col_to_grid_col(col)
-                self.grid_layout.addWidget(seat, phys_row, phys_col)
-                self.seat_widgets[(row, col)] = seat
-                logging.info(f"Created seat at ({row}, {col}) -> grid ({phys_row}, {phys_col})")
-
-    def open_aisle_settings(self):
-        """Open a dialog to configure aisle positions."""
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Aisle / Path Settings")
-        dialog.setMinimumWidth(420)
-        layout = QVBoxLayout(dialog)
-
-        info = QLabel(
-            "Enter the columns after which to insert a vertical aisle. The first column is 1.\n"
-            "E.g. for pairs-of-2 in 6 columns: enter  2, 4\n"
-            "For groups-of-4 with one central aisle: enter  4\n\n"
-            "Enter the rows after which to insert a horizontal aisle in the same way.\n"
-            "Separate multiple values with commas."
-        )
-        info.setWordWrap(True)
-        layout.addWidget(info)
-
-        aisle_cols, aisle_rows = self.visible_aisles()
-
-        def add_field(direction, unit, aisles, count, example):
-            """An input for aisles, shown counted from 1. It is disabled if there is only one column or row."""
-            if count > 1:
-                text = f"{direction} aisles after {unit}(s)  [1 – {count - 1}]:"
-            else:
-                text = f"{direction} aisles need at least two {unit}s."
-            layout.addWidget(QLabel(text))
-            edit = QLineEdit(", ".join(str(n + 1) for n in aisles))
-            edit.setPlaceholderText(f"e.g.  {example}")
-            edit.setEnabled(count > 1)
-            layout.addWidget(edit)
-            return edit
-
-        col_edit = add_field("Vertical", "column", aisle_cols, self.cols, "2, 4")
-        row_edit = add_field("Horizontal", "row", aisle_rows, self.rows, "3")
-
-        btn_row = QHBoxLayout()
-        ok_btn = QPushButton("Apply")
-        cancel_btn = QPushButton("Cancel")
-        btn_row.addWidget(ok_btn)
-        btn_row.addWidget(cancel_btn)
-        layout.addLayout(btn_row)
-
-        cancel_btn.clicked.connect(dialog.reject)
-
-        def apply():
-            def parse_aisles(text, max_val):
-                """Numbers from 1 to max_val as a sorted list counted from 0, or None after a warning."""
-                aisles = []
-                for part in text.split(','):
-                    part = part.strip()
-                    if part == '':
-                        continue
-                    try:
-                        v = int(part)
-                        if 1 <= v <= max_val:
-                            aisles.append(v - 1)
-                        else:
-                            raise ValueError
-                    except ValueError:
-                        QMessageBox.warning(dialog, "Invalid", f"'{part}' is not a number from 1 to {max_val}.")
-                        return None
-                return sorted(set(aisles))
-
-            new_cols = parse_aisles(col_edit.text(), self.cols - 1)
-            if new_cols is None:
-                return
-            new_rows = parse_aisles(row_edit.text(), self.rows - 1)
-            if new_rows is None:
-                return
-
-            self.aisle_after_cols = new_cols
-            self.aisle_after_rows = new_rows
-            self.rebuild_grid()
-            self.save_class_data()
-            dialog.accept()
-
-        ok_btn.clicked.connect(apply)
-        dialog.exec_()
 
     def on_student_list_clicked(self, item):
         """
@@ -450,7 +253,7 @@ class ClassTab(QWidget):
         current_seat = self.find_seat(student_id)
         self.highlight_seat(current_seat)
         if current_seat:
-            message = f"Selected {student.get_full_name()} (at seat {current_seat[0] + 1}-{current_seat[1] + 1}) — click a seat to move them"
+            message = f"Selected {student.get_full_name()} (at seat {self.seat_widgets[current_seat].number}) — click a seat to move them"
         else:
             message = f"Selected {student.get_full_name()} (not seated) — click a seat to place them"
 
@@ -706,8 +509,8 @@ class ClassTab(QWidget):
         if not students:
             QMessageBox.warning(self, "Empty", "No students to arrange.")
             return
-        if len(students) > self.rows * self.cols:
-            QMessageBox.warning(self, "Too Many", f"Too many students ({len(students)}) for {self.rows * self.cols} seats.")
+        if len(students) > len(self.desks):
+            QMessageBox.warning(self, "Too Many", f"Too many students ({len(students)}) for {len(self.desks)} seats.")
             return
         if self.seating_arrangement:
             reply = QMessageBox.question(
@@ -723,12 +526,10 @@ class ClassTab(QWidget):
         for seat in self.seat_widgets.values():
             seat.assign_student(None)
 
-        seats = [(r, c) for r in range(self.rows) for c in range(self.cols)]
-        random.shuffle(seats)
-
-        for sid, (r, c) in zip(students, seats):
-            self.seating_arrangement[(r, c)] = sid
-            self.seat_widgets[(r, c)].assign_student(self.students[sid])
+        desks = random.sample(self.desks, len(students))
+        for sid, desk in zip(students, desks):
+            self.seating_arrangement[desk] = sid
+            self.seat_widgets[desk].assign_student(self.students[sid])
 
         self.save_class_data()
         self.clear_selection()
@@ -736,6 +537,13 @@ class ClassTab(QWidget):
 
     def export_to_pdf(self):
         """Export seating plan to PDF."""
+        dialog = PdfDialog(*self.pdf_page, self)
+        accepted = dialog.exec_() == QDialog.Accepted
+        page = dialog.get_page()
+        dialog.deleteLater()
+        if not accepted:
+            return
+        self.pdf_page = page
         safe_name = self.get_safe_filename(self.class_name)
         filename, _ = QFileDialog.getSaveFileName(self, "Export PDF", f"{safe_name}_seating_plan.pdf", "PDF (*.pdf)")
         if not filename:
@@ -745,7 +553,13 @@ class ClassTab(QWidget):
             printer = QPrinter(QPrinter.HighResolution)
             printer.setOutputFormat(QPrinter.PdfFormat)
             printer.setOutputFileName(filename)
-            printer.setPageSize(QPrinter.A4)
+            orientation, paper = page
+            printer.setPageSize(PAPERS[paper])
+
+            def seat_size_on_page(choice):
+                printer.setOrientation(choice)
+                return self.pdf_seat_size(printer)
+            printer.setOrientation(max(ORIENTATIONS[orientation], key=seat_size_on_page))
             painter = QPainter()
             if not painter.begin(printer):
                 raise OSError("The file cannot be written. Is it open in another program?")
@@ -759,11 +573,19 @@ class ClassTab(QWidget):
             return
         QMessageBox.information(self, "Success", f"Exported to {os.path.basename(filename)}")
 
+    def pdf_seat_size(self, printer):
+        """How large the square seats can be on the page of this printer, in its dots."""
+        mm = printer.resolution() / 25.4
+        page_w = printer.pageRect().width() - round(2 * mm)
+        page_h = printer.pageRect().height() - round(2 * mm)
+        depth, width = room.size(self.desks)
+        start_y = round(20 * mm) + round(3 * mm)  # below the title
+        return int(min(page_w * room.DESK / width, (page_h - start_y) * room.DESK / depth))
+
     def draw_plan(self, painter, printer):
         """Draw the seating plan on one page. All sizes are in dots of the printer, about 47 per mm."""
         mm = printer.resolution() / 25.4
         page_w = printer.pageRect().width() - round(2 * mm)
-        page_h = printer.pageRect().height() - round(2 * mm)
 
         # Title, 2 cm from the top and from the left
         title_y = round(20 * mm)
@@ -780,49 +602,39 @@ class ClassTab(QWidget):
         painter.drawText(round(20 * mm), title_y,
                          title_start + metrics.elidedText(self.class_name, Qt.ElideRight, name_w) + title_end)
 
-        # Square seats, as large as the rest of the page allows. An aisle is a fifth of a seat wide.
-        aisle_cols, aisle_rows = self.visible_aisles()
+        # Square seats, as large as the rest of the page allows
         start_y = title_y + round(3 * mm)
-        cell_size = int(min(page_w / (self.cols + len(aisle_cols) / 5),
-                            (page_h - start_y) / (self.rows + len(aisle_rows) / 5)))
-        aisle = cell_size // 5
-        start_x = round(mm) + (page_w - cell_size * self.cols - aisle * len(aisle_cols)) // 2
-
-        def seat_x(col):
-            """X position of seat column in PDF, accounting for aisles."""
-            return start_x + col * cell_size + aisle * sum(ac < col for ac in aisle_cols)
-
-        def seat_y(row):
-            """Y position of seat row in PDF, accounting for aisles."""
-            return start_y + row * cell_size + aisle * sum(ar < row for ar in aisle_rows)
+        _, width = room.size(self.desks)
+        cell_size = self.pdf_seat_size(printer)
+        start_x = round(mm) + (page_w - cell_size * width // room.DESK) // 2
+        first_row, first_col = min(row for row, _ in self.desks), min(col for _, col in self.desks)
 
         frame = QPen(Qt.black, 0.2 * mm)  # the normal pen is one dot wide, which is hardly visible
 
-        for r in range(self.rows):
-            for c in range(self.cols):
-                x = seat_x(c)
-                y = seat_y(r)
-                painter.setPen(frame)
-                painter.drawRect(x, y, cell_size, cell_size)
+        for number, desk in enumerate(self.desks, 1):
+            x = start_x + (desk[1] - first_col) * cell_size // room.DESK
+            y = start_y + (desk[0] - first_row) * cell_size // room.DESK
+            painter.setPen(frame)
+            painter.drawRect(x, y, cell_size, cell_size)
 
-                if (r, c) not in self.seating_arrangement:
-                    self._draw_seat_label(painter, x, y, cell_size, f"Seat {r + 1}-{c + 1}")
-                    continue
+            if desk not in self.seating_arrangement:
+                self._draw_seat_label(painter, x, y, cell_size, number)
+                continue
 
-                student = self.students[self.seating_arrangement[(r, c)]]
-                full_name = student.get_full_name()
-                photo = QPixmap(student.photo_path) if student.photo_path else QPixmap()
-                full_name, name_area, name_flags = self._place_for_name(
-                    painter, full_name, x, y, cell_size, not photo.isNull())
+            student = self.students[self.seating_arrangement[desk]]
+            full_name = student.get_full_name()
+            photo = QPixmap(student.photo_path) if student.photo_path else QPixmap()
+            full_name, name_area, name_flags = self._place_for_name(
+                painter, full_name, x, y, cell_size, not photo.isNull())
 
-                if not photo.isNull():
-                    scaled = photo.scaled(
-                        cell_size - 12, name_area.top() - y - 14,
-                        Qt.KeepAspectRatio, Qt.SmoothTransformation
-                    )
-                    painter.drawPixmap(x + (cell_size - scaled.width()) // 2, y + 6, scaled)
+            if not photo.isNull():
+                scaled = photo.scaled(
+                    cell_size - 12, name_area.top() - y - 14,
+                    Qt.KeepAspectRatio, Qt.SmoothTransformation
+                )
+                painter.drawPixmap(x + (cell_size - scaled.width()) // 2, y + 6, scaled)
 
-                painter.drawText(name_area, name_flags, full_name)
+            painter.drawText(name_area, name_flags, full_name)
 
     def _place_for_name(self, painter, name, x, y, cell_size, has_photo):
         """Set the font for a name in the PDF. Returns (the name, its rectangle, flags for drawText)."""
@@ -846,19 +658,16 @@ class ClassTab(QWidget):
             length -= 1
         return name[:length] + "...", area, flags
 
-    def _draw_seat_label(self, painter, x, y, cell_size, text):
-        """Draw placeholder label in empty seats."""
+    def _draw_seat_label(self, painter, x, y, cell_size, number):
+        """Draw the number of an empty seat. In a tiny seat, the word "Seat" is left out."""
         rect = QRect(x + 5, y + 5, cell_size - 10, cell_size - 10)
-        font_size = max(6, min(14, cell_size // 8))
-        while font_size >= 6:
-            font = QFont("Arial", font_size)
-            painter.setFont(font)
-            fm = painter.fontMetrics()
-            if fm.horizontalAdvance(text) <= rect.width() and fm.height() <= rect.height():
-                break
-            font_size -= 1
+        fonts = [QFont("Arial", size) for size in range(max(6, min(14, cell_size // 8)), 3, -1)]
+        text = f"Seat {number}"
+        if not set_fitting_font(painter, text, rect, fonts, Qt.AlignCenter):
+            text = str(number)
+            set_fitting_font(painter, text, rect, fonts, Qt.AlignCenter)
         painter.setPen(Qt.gray)
-        painter.drawText(rect, Qt.AlignCenter | Qt.TextWordWrap, text)
+        painter.drawText(rect, Qt.AlignCenter, text)
 
     def save_class_data(self):
         """Save the class. Returns False if the changes made here are not saved; the user knows it then.
@@ -869,11 +678,9 @@ class ClassTab(QWidget):
         try:
             data = class_storage.ClassData(
                 class_name=self.class_name,
-                rows=self.rows,
-                cols=self.cols,
+                desks=self.desks,
+                room_size=self.room_size,
                 photo_folder_path=self.photo_folder_path,
-                aisle_after_cols=self.aisle_after_cols,
-                aisle_after_rows=self.aisle_after_rows,
                 students=self.students,
                 seating_arrangement=self.seating_arrangement,
             )

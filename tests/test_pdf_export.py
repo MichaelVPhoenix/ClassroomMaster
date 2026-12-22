@@ -3,15 +3,21 @@ import os
 import pytest
 from PyQt5.QtCore import QRect, Qt
 from PyQt5.QtGui import QPainter, QPixmap
+from PyQt5.QtWidgets import QDialog, QDialogButtonBox, QPushButton
 
+import class_storage
 import ClassTab as class_tab_module
+import room
+from PdfDialog import LARGEST_SEATS, PdfDialog
 from Student import Student
+from conftest import reopen
 
 
 @pytest.fixture
 def export(dialogs, monkeypatch):
     """Export to PDF and return (seat rectangles in mm, page height in mm).
 
+    export.page_width is the page width in mm.
     export.outlines holds the outline colour of each seat, export.widths the width of its line in mm.
     """
     def run(tab, filename="plan.pdf"):
@@ -21,6 +27,7 @@ def export(dialogs, monkeypatch):
             def drawRect(self, x, y, w, h):
                 mm = 25.4 / self.device().resolution()
                 page["height"] = self.device().pageRect().height() * mm
+                run.page_width = self.device().pageRect().width() * mm
                 rects.append((x * mm, y * mm, w * mm, h * mm))
                 run.outlines.append(self.pen().color().name())
                 run.widths.append(self.pen().widthF() * mm)
@@ -60,6 +67,86 @@ def test_pdf_shifts_the_seats_behind_aisles(open_tab, export):
     # In mm. Not "> 0": rounding alone puts seats without an aisle a hair apart.
     assert x1 - (x0 + w) > 0.1 and y3 - (y0 + h) > 0.1
     assert x2 - (x1 + w) == pytest.approx(0, abs=0.01)
+
+
+@pytest.mark.parametrize("turned", [False, True], ids=["wide", "deep"])
+def test_pdf_of_desks_half_a_desk_apart(open_tab, export, turned):
+    # A wide room is limited by the width of the page, a deep one by its height.
+    desks = [(0, 0), (0, 2), (1, 4), (3, 3), (2, 8), (0, 13)]
+    if turned:
+        desks = [(col, row) for row, col in desks]
+    desks.sort()
+    class_storage.create(class_storage.ClassData("Room", desks=desks))
+    rects, height = export(reopen("Room"))
+    side = rects[0][2]
+    assert len(rects) == len(desks) and side > 5
+    for x, y, w, h in rects:
+        assert x >= 0 and y >= 0 and x + w <= export.page_width and y + h <= height
+        assert w == h == pytest.approx(side)
+    x0, y0 = rects[desks.index((0, 0))][:2]
+    for (row, col), (x, y, _, _) in zip(desks, rects):  # every desk at its place, half a desk per step
+        assert (x - x0, y - y0) == (pytest.approx(col * side / 2, abs=0.05), pytest.approx(row * side / 2, abs=0.05))
+    for i, (x, y, w, h) in enumerate(rects):
+        for x2, y2, _, _ in rects[:i]:
+            assert x >= x2 + side - 0.01 or x2 >= x + w - 0.01 or y >= y2 + side - 0.01 or y2 >= y + h - 0.01
+
+
+# --- the page --------------------------------------------------------------
+
+def page_of(open_tab, export, dialogs, page, **size):
+    """(width, height, side of a seat) in mm"""
+    dialogs.pdf_page = page
+    rects, height = export(open_tab("A", **size))
+    return export.page_width, height, rects[0][2]
+
+
+@pytest.mark.parametrize("orientation, paper, wide, long_side", [
+    ("Portrait", "A4", False, 297), ("Landscape", "A4", True, 297), ("Portrait", "A3", False, 420), ("Landscape", "A3", True, 420),
+])
+def test_chosen_page_is_used(open_tab, export, dialogs, orientation, paper, wide, long_side):
+    width, height, _ = page_of(open_tab, export, dialogs, (orientation, paper))
+    assert (width > height) == wide and max(width, height) == pytest.approx(long_side, abs=12)
+
+
+@pytest.mark.parametrize("rows, cols, wide", [(2, 10, True), (10, 2, False)])
+def test_automatic_page_gives_the_largest_seats(open_tab, export, dialogs, rows, cols, wide):
+    sides = {}
+    for orientation in ("Portrait", "Landscape", LARGEST_SEATS):
+        width, height, sides[orientation] = page_of(open_tab, export, dialogs, (orientation, "A4"), rows=rows, cols=cols)
+    assert sides[LARGEST_SEATS] == max(sides.values()) and sides["Portrait"] != sides["Landscape"]
+    assert (width > height) == wide
+
+
+def test_empty_floor_does_not_shrink_the_seats(open_tab, export):
+    class_storage.create(class_storage.ClassData("Small", [(0, 0), (0, 2)]))
+    class_storage.create(class_storage.ClassData("Large", [(60, 40), (60, 42)], room_size=(100, 100)))
+    small, large = export(reopen("Small")), export(reopen("Large"))
+    assert len(small[0]) == 2 and small == large
+
+
+def test_cancelled_page_choice_exports_nothing(open_tab, export, dialogs):
+    dialogs.pdf_page = None
+    assert export(open_tab("A")) == ([], None)
+    assert dialogs.shown == [] and not os.path.exists("plan.pdf")
+
+
+def test_page_choice_is_remembered_until_the_tab_is_closed(open_tab, export, dialogs):
+    tab = open_tab("A")
+    dialogs.pdf_page = ("Landscape", "A3")
+    export(tab)
+    export(tab)
+    assert dialogs.pdf_pages_offered == [(LARGEST_SEATS, "A4"), ("Landscape", "A3")]
+
+
+@pytest.mark.parametrize("button, result", [("Export", QDialog.Accepted), ("Cancel", QDialog.Rejected)])
+def test_page_window_gives_the_choice(button, result):
+    dialog = PdfDialog("Portrait", "A3")
+    assert dialog.get_page() == ("Portrait", "A3")
+    dialog.orientation_box.setCurrentText("Landscape")
+    dialog.paper_box.setCurrentText("A4")
+    buttons = dialog.findChild(QDialogButtonBox)
+    next(b for b in buttons.findChildren(QPushButton) if b.text().replace("&", "") == button).click()
+    assert dialog.result() == result and dialog.get_page() == ("Landscape", "A4")
 
 
 # --- long names ------------------------------------------------------------
@@ -150,3 +237,18 @@ def test_extremely_long_class_name_ends_in_dots_on_the_page(open_tab, drawing):
     _, _, texts = drawing(tab)
     title, fits, _, _ = texts[0]
     assert fits and title.startswith("Seating Plan - Further") and title.endswith(", Size = 2") and "…" in title
+
+
+@pytest.mark.parametrize("orientation", ["Portrait", "Landscape"])
+@pytest.mark.parametrize("desks, room_size", [([(0, 0), (98, 98)], (100, 100)),
+                                              (sorted(room.grid(20, 20).values()), None),
+                                              (sorted([*room.grid(20, 20).values(), (98, 98)]), (100, 100))],
+                         ids=["far_corners", "20x20", "20x20_in_the_largest_room"])
+def test_numbers_of_empty_seats_fit_in_the_largest_rooms(drawing, dialogs, desks, room_size, orientation):
+    class_storage.create(class_storage.ClassData("Room", desks=desks, room_size=room_size))
+    dialogs.pdf_page = (orientation, "A4")
+    seats, _, texts = drawing(reopen("Room"))
+    labels = texts[1:]
+    assert len(seats) == len(labels) == len(desks)
+    for number, (seat, (text, fits, rect, _)) in enumerate(zip(seats, labels), 1):
+        assert text in (f"Seat {number}", str(number)) and fits and seat.contains(rect)

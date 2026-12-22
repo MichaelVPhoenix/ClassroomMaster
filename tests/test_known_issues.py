@@ -10,22 +10,24 @@ import sys
 from pathlib import Path
 
 import pytest
-from PyQt5.QtCore import QPoint, QPointF, Qt
-from PyQt5.QtGui import QPainter, QPixmap, QWheelEvent
+from PyQt5.QtCore import QPointF, Qt
+from PyQt5.QtGui import QPainter, QPixmap
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton
+from PyQt5.QtWidgets import QApplication, QLabel, QMessageBox
 
 import ClassTab as class_tab_module
 import class_storage
+import room
 from ClassTab import ClassTab
 from ImportClassDialog import ImportClassDialog
 from SeatWidget import SeatWidget
 from Student import Student
-from conftest import PROJECT, in_dialog, known_issue, make_class, read_rows, reopen, seats_on_disk, seats_on_screen, survives
+from conftest import PROJECT, known_issue, make_class, read_rows, reopen, seats_on_disk, seats_on_screen, survives
 from test_class_tab import choose
 from test_html_parser import parse, students_by_class, table
 from test_main_window import class_data, home_entries, new_class, tab_names
 from test_pdf_export import export  # noqa: F401  (fixture)
+from test_room_editor import edit_room
 
 
 def open_and_close(window, name="A"):
@@ -36,12 +38,10 @@ def open_and_close(window, name="A"):
 # --- crashes (run in a separate process) -----------------------------------
 
 # KI-01
-@pytest.mark.parametrize("action", ["tab.cols_spinbox.setValue(3)", "apply_aisles(tab, '', '')"],
-                         ids=["resize", "remove aisles"])
-def test_grid_with_aisles_can_be_rebuilt(action):
-    assert survives("from test_class_tab import apply_aisles\n"
+def test_room_with_aisles_can_be_rebuilt():
+    assert survives("from test_room_editor import edit_room\n"
                     "make_class('A', aisle_after_cols=[1])\nw = MainWindow(); w.open_class('A')\n"
-                    f"tab = w.tab_widget.widget(1)\nready(); {action}")
+                    "tab = w.tab_widget.widget(1)\nready(); edit_room(tab, lambda view: view.add_desk())")
 
 
 # KI-09
@@ -82,22 +82,6 @@ def test_unreadable_file_does_not_wipe_the_class(window, dialogs, filename, cont
     assert len(seats_on_disk("A")) == 6 and Path("classes/A", filename).read_bytes() == content
 
 
-# KI-07
-def test_typing_a_two_digit_size_keeps_seats(open_tab):
-    tab = open_tab("A", students=8, rows=2, cols=8)
-    tab.cols_spinbox.selectAll()
-    QTest.keyClicks(tab.cols_spinbox, "10")
-    QTest.keyClick(tab.cols_spinbox, Qt.Key_Return)
-    assert (tab.cols, len(seats_on_disk("A"))) == (10, 8)
-
-
-# KI-08
-def test_mouse_wheel_does_not_unseat_students(open_tab):
-    tab = open_tab("A", students=8, rows=2, cols=4)
-    wheel = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(), QPoint(0, -120),
-                        Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
-    QApplication.sendEvent(tab.rows_spinbox, wheel)
-    assert len(seats_on_disk("A")) == 8
 
 
 # KI-12
@@ -166,19 +150,11 @@ def test_aisles_are_visible_in_the_pdf(open_tab, export):  # noqa: F811
     assert x2 - (x1 + w1) >= 2, "aisle should be at least 2 mm wide"
 
 
-# KI-03
-def test_aisle_dialog_opens_clean_after_shrinking(open_tab, dialogs):
-    tab = open_tab("A", students=2, rows=1, cols=3, aisle_after_cols=[4])
-    in_dialog(lambda d: next(b for b in d.findChildren(QPushButton) if b.text() == "Apply").click())
-    tab.open_aisle_settings()
-    assert dialogs.shown == []
-
-
 # KI-04
-def test_rebuilding_the_grid_clears_the_selection(open_tab):
+def test_rebuilding_the_room_clears_the_selection(open_tab):
     tab = open_tab("A")
     tab.seat_clicked(0, 0)
-    tab.cols_spinbox.setValue(5)
+    edit_room(tab, lambda view: view.add_desk())
     assert tab.selected_student_id is None
 
 
@@ -199,7 +175,7 @@ def test_reimport_leaves_no_stale_seats(window):
 def test_reimport_leaves_no_old_aisles(window):
     make_class("A", aisle_after_cols=[1])
     window._create_imported_class("A", class_data("One", "Two"), 2, 4, show_success=False)
-    assert window.tab_widget.widget(1).aisle_after_cols == []
+    assert window.tab_widget.widget(1).desks == room.LAYOUTS["Rows"](2, 4)
 
 
 # KI-16
@@ -241,7 +217,7 @@ def test_long_name_fits_on_a_photo_seat(tmp_path):
     photo = QPixmap(80, 100)
     photo.fill(Qt.blue)
     photo.save(str(tmp_path / "p.png"))
-    seat = SeatWidget(0, 0)
+    seat = SeatWidget(0, 0, 1)
     seat.assign_student(Student("Christopher", "Montgomery", "Chris", str(tmp_path / "p.png"), "1"))
     image = seat.pixmap().toImage()
     # The name is drawn in the area (5, 71) to (112, 95) and cut off there, so its border must stay white.
@@ -309,14 +285,6 @@ def test_set_names_may_contain_spaces(tmp_path):
     assert len(parser.get_class_names()) == 2
 
 
-# KI-33
-def test_aisle_dialog_counts_from_one_like_the_seats(open_tab):
-    texts = []
-    in_dialog(lambda d: texts.extend(label.text() for label in d.findChildren(QLabel)))
-    open_tab("A").open_aisle_settings()
-    assert "0-based" not in " ".join(texts)
-
-
 # KI-34
 def test_home_tab_shows_every_class(window):
     for i in range(9):
@@ -333,14 +301,6 @@ def test_closed_tabs_are_freed(window):
     window.close_class_tab(1)
     QApplication.sendPostedEvents(None, 52)  # QEvent.DeferredDelete
     assert window.findChildren(ClassTab) == []
-
-
-# KI-36
-def test_aisle_dialog_offers_no_rows_when_there_is_only_one(open_tab):
-    texts = []
-    in_dialog(lambda d: texts.extend(label.text() for label in d.findChildren(QLabel)))
-    open_tab("A", students=2, rows=1, cols=2).open_aisle_settings()
-    assert "-1" not in " ".join(texts)
 
 
 # KI-37
@@ -361,7 +321,7 @@ def test_closing_a_class_keeps_edits_made_elsewhere(window):
 
 # KI-39
 def test_random_arrangement_asks_before_replacing_a_plan(open_tab, dialogs, monkeypatch):
-    monkeypatch.setattr("random.shuffle", list.reverse)  # so that the new plan surely differs
+    monkeypatch.setattr("random.sample", lambda desks, count: desks[::-1][:count])  # so that the new plan surely differs
     tab = open_tab("A")
     before = seats_on_disk("A")
     dialogs.answer = QMessageBox.No

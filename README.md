@@ -6,12 +6,12 @@
 
 ClassroomMaster Desktop is a PyQt5-based application designed to help educators efficiently manage classroom seating plans. The software provides an intuitive interface for creating multiple classes, adding students with photos, and organizing seating arrangements with simple clicks.
 
-**Documentation:** [current status](docs/STATUS.md) · [how it is built](docs/ARCHITECTURE.md) · [known issues](docs/KNOWN_ISSUES.md)
+**Documentation:** [current status](docs/STATUS.md) · [how it is built](docs/ARCHITECTURE.md) · [known issues](docs/KNOWN_ISSUES.md) · [iSAMS plan](docs/ISAMS_PLAN.md)
 
 ## Key Features
 
 ### Class Management
-- Create multiple classes with customizable grid layouts (1-20 rows/columns)
+- Create multiple classes, each starting with rows and columns of desks (1-20 each)
 - Save and load class data automatically
 - Rename classes with validation for file system compatibility
 - Import classes from HTML files (with BeautifulSoup4 parsing)
@@ -30,8 +30,16 @@ ClassroomMaster Desktop is a PyQt5-based application designed to help educators 
 - Visual feedback with hover effects and selection highlighting
 - Seat swapping functionality
 - Random arrangement generator
-- Empty seat indicators with position labels
-- Aisles between columns or rows
+- Empty seats show their number (1, 2, 3 in reading order)
+
+### Room Editor ("Edit Room")
+- Set the width and depth of the room, from 1 to 50 desks
+- Start from a layout: rows, pairs, islands of 4 or 6, or a U-shape
+- Or copy the room of another class, with its size (without its students)
+- Drag desks, which snap into place in steps of half a desk, or move them with the arrow keys
+- Double-click a desk to select its whole island, double-click the floor to add a desk
+- Remove desks, undo, cancel
+- Students stay at their desk. The app asks before anyone loses a seat
 
 ### Photo Integration
 - Support for common image formats (JPG, PNG, BMP, GIF)
@@ -40,7 +48,8 @@ ClassroomMaster Desktop is a PyQt5-based application designed to help educators 
 - Folder-based batch photo assignment
 
 ### Export and Persistence
-- Export seating plans to PDF with proper formatting
+- Export seating plans to PDF on one page: A4 or A3, portrait, landscape or automatic for the largest seats
+- The screen and the PDF show only the part of the room with desks
 - Automatic save functionality for all changes
 - CSV-based data storage for students and arrangements
 - JSON settings files for class configuration
@@ -49,7 +58,7 @@ ClassroomMaster Desktop is a PyQt5-based application designed to help educators 
 ### User Interface
 - Multi-tab interface for handling multiple classes
 - Welcome tab with recent classes and quick actions
-- Responsive grid layout that adapts to window resizing
+- The room is shown in the middle of the window, with scroll bars if it does not fit
 - Context menus for seat-specific actions
 - Status bar feedback for user actions
 - Modern styling with hover effects
@@ -59,14 +68,15 @@ ClassroomMaster Desktop is a PyQt5-based application designed to help educators 
 ### Core Components
 - **Student Class**: Data model for student information with ID generation
 - **SeatWidget**: Custom QLabel that shows one seat with visual feedback
+- **RoomEditor**: Dialog in which the desks are placed
 - **ClassTab**: Main workspace for individual class management
 - **StudentDialog**: Modal form for adding/editing student details
 - **HTMLClassParser**: Utility for importing data from HTML files
 
 ### Data Storage
-- **settings.json**: Class configuration (name, dimensions, photo folder, aisles)
+- **settings.json**: Class name, photo folder and room size
 - **students.csv**: Student records with all personal information
-- **seating_arrangement.csv**: Seat assignments linking students to positions
+- **seating_arrangement.csv**: One line per desk: its place and the student who sits there, if any
 
 ### File Organization
 ```
@@ -76,6 +86,8 @@ project_root/
 ├── WelcomeTab.py            # Home tab
 ├── ClassTab.py              # One class: students, seats, PDF, saving
 ├── SeatWidget.py            # One seat
+├── RoomEditor.py            # "Edit Room" window
+├── room.py                  # Where desks stand, room size, ready-made layouts
 ├── Student.py               # Student data
 ├── *Dialog.py               # Dialogs
 ├── class_storage.py         # Reads and writes classes
@@ -99,11 +111,20 @@ py -3.11 -m venv .venv
 
 `requirements.txt` holds what the app needs (PyQt5, beautifulsoup4). `requirements-dev.txt` adds pytest.
 
-A `ClassroomMaster.exe` does not change when the code does. Build it again after changes (settings: `ClassroomMaster.spec`).
+A `ClassroomMaster.exe` does not change when the code does. Build it again after changes (settings: `ClassroomMaster.spec`):
+
+```powershell
+.venv\Scripts\python.exe -m pip install pyinstaller
+.venv\Scripts\python.exe -m PyInstaller --distpath dist-new ClassroomMaster.spec
+```
+
+The new file is then in `dist-new/`. Close the app and copy it to where your classes are.
 
 ## Where your data is saved
 
 Classes are saved in `classes/`, and the log in `classroommaster.log`, both next to the program (the `.exe` or the `.py` files). Copy `classes/` to make a backup. The environment variable `CLASSROOMMASTER_DATA` names another folder.
+
+Classes saved before the room editor existed are converted when they are next saved, which includes opening and closing them. Older versions of the app cannot use them after that, so back up `classes/` first. See [current status](docs/STATUS.md).
 
 ## Tests
 
@@ -116,10 +137,10 @@ Tests use made-up students in temporary folders. "xfailed" means a [known bug](d
 ## Usage Workflow
 
 1. **Launch Application**: Run ClassroomMaster.py
-2. **Create Class**: Use "Create New Class" with custom dimensions
+2. **Create Class**: Use "Create New Class" with a number of rows and columns
 3. **Add Students**: Input student details and photos via dialog forms
 4. **Assign Seats**: Drag a student onto a seat, or click the student and then the seat
-5. **Arrange Layout**: Use manual placement or random arrangement
+5. **Arrange**: Set up the desks with "Edit Room", then place students by hand or at random
 6. **Export Results**: Generate PDF seating plans for printing
 7. **Save Progress**: All changes auto-save to persistent storage
 

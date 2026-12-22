@@ -9,7 +9,10 @@ A PyQt5 desktop app without a database or network access. Each class is a folder
 | `ClassroomMaster.py` | Starts the app: logging, colours, main window |
 | `MainWindow.py` | Window, menu and tabs. Creates, opens, deletes and imports classes |
 | `WelcomeTab.py` | Home tab: quick actions and class cards |
-| `ClassTab.py` | One tab per class: student list, seat grid, aisles, photos, PDF export |
+| `ClassTab.py` | One tab per class: student list, the room with its seats, photos, PDF export |
+| `RoomEditor.py` | The "Edit Room" window: `RoomEditor` (dialog), `RoomView` (floor, undo), `DeskItem` (one desk) |
+| `room.py` | Places of desks and size of the floor: layouts, free places, touching desks, centring. No window code |
+| `PdfDialog.py` | Asks for the page of the PDF: orientation and paper |
 | `SeatWidget.py` | One seat: draws the photo and name, reports clicks, drags and drops |
 | `class_storage.py` | Reads and writes classes. Decides folders and checks names |
 | `Student.py` | The data of one student |
@@ -20,9 +23,12 @@ A PyQt5 desktop app without a database or network access. Each class is a folder
 ```
 ClassroomMaster -> MainWindow -> WelcomeTab
                               -> ClassTab -> SeatWidget, StudentDialog -> Student
+                                          -> RoomEditor -> class_storage
+                                          -> PdfDialog
                               -> NewClassDialog, HelpDialog
                               -> ImportClassDialog -> html_parser
 MainWindow, WelcomeTab, ClassTab, NewClassDialog -> class_storage
+MainWindow, ClassTab, RoomEditor, class_storage -> room
 ```
 
 ## Saved data
@@ -32,43 +38,49 @@ The environment variable `CLASSROOMMASTER_DATA` names another folder. `class_sto
 
 ```
 classes/<class name made safe for Windows, with " (2)" and so on if taken>/
-    settings.json             class_name, rows, cols, photo_folder_path, aisle_after_cols, aisle_after_rows
+    settings.json             class_name, photo_folder_path, room_size, rows (a text, see below)
     students.csv              student_id, name, surname, preferred_name, photo_path
-    seating_arrangement.csv   row, col, student_id
+    seating_arrangement.csv   desk_row, desk_col, student_id (one line per desk, empty ID if free)
 ```
 
 - **The folder identifies a class, not the name.** Two classes may have the same name. Lists then show the folder too.
-- Rows, columns and aisles are counted from 0 in the files. The screen counts from 1.
+- **Desk places** are counted from 0 in steps of half a desk. A desk is 2 steps wide and deep (`room.DESK`), so two desks side by side are at (0, 0) and (0, 2). The floor starts at (0, 0) and is at most 100 steps (50 desks) deep and wide (`room.MAX_SIZE`).
+- **Room size:** `room_size` in `settings.json` is [depth, width] of the floor in the same steps. It is null until the user changes the room in the editor. If it is missing or senseless, `ClassData.room_size` is None. The editor then shows a floor with 2 desks of free space on each side (`room.MARGIN`, less near the largest size).
+- Seats are numbered 1, 2, 3 in reading order (sorted desks). The numbers are not saved.
+- `rows` in `settings.json` holds the text `class_storage.NEWER_VERSION`. Versions before the room editor stop at it and show an error. The 2025 version would not (from reading its code).
+- **Old format:** if the header of `seating_arrangement.csv` is not `desk_row,desk_col,student_id`, the class is read as rows, columns and aisles from `settings.json`. `_desks_in_rows()` converts it, and the next save writes the new format. Old aisles become half a desk.
 - Photos are not copied. Only their full paths are saved.
 - Saving writes `.tmp` files first and replaces the old files when all are complete.
-- Loading refuses a class with a damaged or missing file. Seating lines that fit no student or no free seat are left out and logged. `MainWindow.confirm_ignored_seats()` then asks before the class is shown, also on a reload. "No" leaves the files as they are.
+- Loading refuses a class with a damaged or missing file. Seating lines that fit no student or no free desk (also desks outside the room or on top of each other) are left out and logged. A class without any desk is refused. `MainWindow.confirm_ignored_seats()` then asks before the class is shown, also on a reload. "No" leaves the files as they are.
 - **Leading zeros:** Excel turns the ID 00123 into 123. On loading, a student gets the zeros back if their seat still has the full ID. A student without a seat keeps the short one. Repeated or unclear IDs are not restored.
 - **Deleting:** `class_storage.delete()` first renames the folder to `.deleted <number>`. Windows refuses that while a file is open, so then nothing is deleted. Files that cannot be removed afterwards are reported, and `remove_deleted()` tries again at the next start. A folder that is only a link is refused. `.deleted` folders are not listed as classes.
 - `classroommaster.log` is overwritten at every start.
 
 ## How a class lives in memory
 
-`ClassTab` holds three things that must always agree:
+`ClassTab` holds these, which must always agree:
 
 | Attribute | Content |
 |---|---|
 | `students` | student ID → `Student` |
-| `seating_arrangement` | (row, col) → student ID |
-| `seat_widgets` | (row, col) → `SeatWidget` on the screen |
+| `room_size` | (depth, width) of the floor, or None |
+| `desks` | sorted list of (row, col) |
+| `seating_arrangement` | desk → student ID |
+| `seat_widgets` | desk → `SeatWidget` on the screen |
 
-1. **Open:** `MainWindow.open_class(folder)` goes to the open tab or creates `ClassTab(folder)`. That reads with `class_storage.load()` and builds the grid with `rebuild_grid()`.
+1. **Open:** `MainWindow.open_class(folder)` goes to the open tab or creates `ClassTab(folder)`. That reads with `class_storage.load()` and creates the seats with `rebuild_room()`, placed where the desks are. Only the part of the floor with desks is shown.
 2. **Change:** `SeatWidget` only reports (clicked, student dropped, remove). `ClassTab` decides what happens.
 3. **Drag and drop:** `StudentList` and `SeatWidget` start the drag, `SeatWidget` receives it, `ClassTab.drop_student()` seats or swaps. Drags from other programs are ignored.
-4. **Save:** almost every change calls `save_class_data()`, which uses `class_storage.save()`. Closing a tab saves again. There is no undo, so wrong data in memory reaches the disk at once.
+4. **Save:** almost every change calls `save_class_data()`, which uses `class_storage.save()`. Closing a tab saves again. Apart from the room editor there is no undo, so wrong data in memory reaches the disk at once.
 5. **Changed by another program:** before saving, `save_class_data()` compares the files on disk (`class_storage.read_files()`) with what the tab last read or wrote. If they differ, `may_replace_changed_files()` decides. With nothing new in the app, the files are kept and `MainWindow.reload_class()` replaces the tab with a freshly loaded one. Otherwise, or if the files are damaged or missing, the user is asked. The reload waits until open dialogs are closed.
-
-With aisles, the position on the screen differs from the seat number. `_col_to_grid_col()` and `_row_to_grid_row()` convert between them.
+6. **Edit the room:** `ClassTab.edit_room()` opens `RoomEditor` on a copy of the desks and seating. Undo and Cancel work only there. After "Done", `get_room()` returns (room size, sorted desks, {desk: student ID}), with the desks where they stand on the floor. If something changed, the tab rebuilds and saves. Layouts are put in the middle of the floor, which grows if needed. Copying another class reads its desks and room size with `class_storage.load()`.
+7. **PDF:** `ClassTab.export_to_pdf()` asks for the page with `PdfDialog`, then for the file. `pdf_seat_size()` gives the largest square seat that fits the page; "Automatic" takes the orientation where it is larger. `draw_plan()` draws only the part of the floor with desks. The page choice is kept in `ClassTab.pdf_page` and not saved.
 
 ## Import
 
 `HTMLClassParser` finds tables with "Set Name:" or "Tutor List", reads the students, and matches photos by school ID.
 `MainWindow._imported_students()` turns the columns into `Student` objects.
-Importing over a class replaces everything in it except its photo folder.
+An imported class starts in rows and columns, as a new class does. Importing over a class replaces everything in it except its photo folder.
 The exports also hold sensitive columns, such as health and SEND data. The app does not save those.
 
 ## Tests
@@ -80,10 +92,11 @@ The exports also hold sensitive columns, such as health and SEND data. The app d
 | `test_class_storage.py` | Reading and writing classes |
 | `test_changed_elsewhere.py` | Files of an open class changed by another program |
 | `test_class_tab.py`, `test_main_window.py`, `test_dialogs.py` | The window, the class tab, the dialogs |
+| `test_room_editor.py` | Layouts and the room editor |
 | `test_html_parser.py`, `test_pdf_export.py`, `test_student.py` | Import, PDF, student data |
 | `test_start.py` | Starting the program |
 | `test_after_update.py` | The hook of the automatic check |
-| `test_known_issues.py` | One or more tests per bug |
+| `test_known_issues.py` | Tests of fixed bugs, by KI number |
 
 - Tests of open bugs are marked `@known_issue` and are expected to fail. At present no test is marked.
 - When a bug is fixed, its test is reported as `XPASS(strict)`. Remove the marker, and the test guards the fix.

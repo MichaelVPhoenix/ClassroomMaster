@@ -1,8 +1,9 @@
 # Known issues
 
 No known open bugs (2026-12-22). The next new bug is KI-50.
-Each bug has a test with the same number in `tests/test_known_issues.py`. Numbers are never reused.
-The fixes listed below are not in the `.exe` files of 2025-09-03.
+Bugs have a test with the same number in `tests/test_known_issues.py`. Numbers are never reused.
+The tests of KI-03, KI-07, KI-08, KI-33 and KI-36 were removed with the room editor: the grid size boxes and the aisle window they guarded no longer exist.
+The fixes listed below are in the `.exe` files of 2026-12-22 (also in the backup of that day), not in the backups named `ClassroomMaster_old_2025-09-03.exe`.
 
 ## Open
 
@@ -14,7 +15,7 @@ None known.
 ## Limits of the fixes
 
 - KI-49: a student without a seat keeps the ID that Excel shortened, so a photo named after the full ID is not matched. If several students have the same ID, it is not restored.
-- KI-44: in very small seats a very long student name ends in three dots, for example about 40 letters with a photo in a 20 x 20 grid. A class name too long for the smallest title font ends in three dots too.
+- KI-44: in very small seats a very long student name ends in three dots, for example about 40 letters with a photo in a 20 x 20 grid. A class name too long for the smallest title font ends in three dots too. Rooms over 30 desks wide make very small seats, so this happens more often there.
 - KI-41: if some files cannot be removed after deleting, the app says so and tries again at the next start. A class folder that is only a link is not deleted.
 
 ## Small observations, no test

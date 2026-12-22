@@ -5,6 +5,7 @@ from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout,
                              QTabWidget, QDialog, QInputDialog, QMessageBox, QAction)
 
 import class_storage
+import room
 from ClassTab import ClassTab
 from HelpDialog import HelpDialog
 from ImportClassDialog import ImportClassDialog
@@ -110,8 +111,6 @@ class MainWindow(QMainWindow):
 
     def remove_tab(self, class_tab):
         """Take a tab away without saving it."""
-        for box in (class_tab.rows_spinbox, class_tab.cols_spinbox):
-            box.blockSignals(True)  # when hidden, it would still apply a number that was not finished, and save
         self.tab_widget.removeTab(self.tab_widget.indexOf(class_tab))
         class_tab.deleteLater()
 
@@ -124,7 +123,7 @@ class MainWindow(QMainWindow):
                 class_info = dialog.get_class_info()
                 class_name = class_info['name']
                 folder = class_storage.create(
-                    class_storage.ClassData(class_name, class_info['rows'], class_info['cols']))
+                    class_storage.ClassData(class_name, room.LAYOUTS["Rows"](class_info['rows'], class_info['cols'])))
                 self.open_class(folder)
                 self.statusBar().showMessage(f"Created new class: {class_name}")
 
@@ -178,7 +177,7 @@ class MainWindow(QMainWindow):
         more = f"\n... and {len(seats) - 10} more" if len(seats) > 10 else ""
         reply = QMessageBox.question(
             self, "Seats Without a Student",
-            f"Some entries in the seating plan of class '{class_tab.class_name}' fit no student or no free seat:\n\n"
+            f"Some entries in the seating plan of class '{class_tab.class_name}' fit no student or no free desk:\n\n"
             f"{shown}{more}\n\nThis happens if a student was deleted in students.csv, or if Excel changed the "
             "student IDs.\n\nLoad the class without these entries? They are then removed from the file at the next "
             "save. If you choose No, the files stay as they are.",
@@ -214,8 +213,6 @@ class MainWindow(QMainWindow):
         class_tab = self.tab_widget.widget(index)
         if not isinstance(class_tab, ClassTab):  # the Home tab stays open
             return
-        for box in (class_tab.rows_spinbox, class_tab.cols_spinbox):
-            box.interpretText()  # a new grid size typed without Enter counts too
         saved = class_tab.save_class_data()
         if not saved and not class_tab.files_kept and not self.confirm_unsaved([class_tab]):
             return
@@ -364,7 +361,7 @@ class MainWindow(QMainWindow):
                 self, "Class Already Exists",
                 f"There is already a class named '{class_name}'.\n\n"
                 f"Do you want to replace it with the imported data?\n\n"
-                f"Warning: This will permanently delete its students, seating plan and aisles.",
+                f"Warning: This will permanently delete its students, seating plan and room.",
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.No
             )
@@ -427,7 +424,8 @@ class MainWindow(QMainWindow):
 
     def _create_imported_class(self, class_name, class_data, rows, cols, show_success=True):
         """Save an imported class and open it. Of a class that already has this name only the photo folder is kept."""
-        data = class_storage.ClassData(class_name, rows, cols, students=self._imported_students(class_data))
+        data = class_storage.ClassData(class_name, room.LAYOUTS["Rows"](rows, cols),
+                                       students=self._imported_students(class_data))
         folder = self._folder_to_replace(class_name)
         if folder:
             with contextlib.suppress(class_storage.ClassFileError):  # a damaged class can be replaced too

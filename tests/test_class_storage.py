@@ -1,4 +1,5 @@
 """Saving and loading classes, also with files that were edited in Excel, copied by hand or damaged."""
+import json
 import os
 from pathlib import Path
 
@@ -16,7 +17,7 @@ def load(folder="A"):
 
 def test_create_and_load():
     zoe = Student("Zoë", "Ng", 'the "Z"', "C:/photos/7.jpg", "7")
-    data = ClassData("Maths / Zoë", 3, 7, "C:/photos", [1, 3], [0], {"7": zoe}, {(2, 6): "7"})
+    data = ClassData("Maths / Zoë", [(0, 0), (0, 5), (3, 1)], "C:/photos", {"7": zoe}, {(3, 1): "7"}, (12, 20))
     folder = class_storage.create(data)
     again = class_storage.load(folder)
     assert folder.name == "Maths  Zoë" and sorted(os.listdir(folder)) == [
@@ -27,7 +28,7 @@ def test_create_and_load():
 
 def test_folder_without_files_is_an_empty_class():
     Path("classes/By hand").mkdir(parents=True)
-    assert load("By hand") == ClassData("By hand", 5, 6)
+    assert load("By hand") == ClassData("By hand")
 
 
 # --- files edited by hand --------------------------------------------------
@@ -58,11 +59,83 @@ def test_line_copied_by_hand_becomes_a_student_of_its_own():
     assert all(key == student.student_id for key, student in data.students.items())
 
 
-@pytest.mark.parametrize("line", ["1,1,ghost", "0,1,s0", "0,0,s1", "9,0,s1", "-1,0,s1", "x,0,s1", "1", ",,"])
+@pytest.mark.parametrize("line", ["1,1,ghost", "0,1,s0", "0,0,s1", "9,0,s1", "-1,0,s1", "x,0,s1", "1"])
 def test_seats_that_fit_nobody_are_left_out(line):
-    folder = make_class("A", students=2)
+    folder = make_class("A", students=2, old_format=True)
     (folder / "seating_arrangement.csv").write_text(f"row,col,student_id\n0,0,s0\n{line}\n", encoding="utf-8")
-    assert load().seating_arrangement == {(0, 0): "s0"}
+    data = load()
+    assert data.seating_arrangement == {(0, 0): "s0"} and len(data.desks) == 8 and len(data.ignored_seats) == 1
+
+
+def test_line_without_any_text_is_no_seat():
+    with open(make_class("A") / "seating_arrangement.csv", "a", encoding="utf-8") as f:
+        f.write(",,\n")
+    data = load()
+    assert len(data.desks) == 8 and data.ignored_seats == []
+
+
+@pytest.mark.parametrize("line, desks", [
+    ("0,2,ghost", 2), ("0,2,s0", 2),                                      # the desk stays, but nobody sits there
+    ("0,1,s1", 1), ("-2,0,s1", 1), ("0,99,s1", 1), ("x,2,s1", 1), ("4", 1), (",,s1", 1),  # no place for a desk
+])
+def test_desks_that_do_not_fit_are_left_out(line, desks):
+    folder = make_class("A", students=2)
+    (folder / "seating_arrangement.csv").write_text(f"desk_row,desk_col,student_id\n0,0,s0\n{line}\n", encoding="utf-8")
+    data = load()
+    assert data.seating_arrangement == {(0, 0): "s0"} and len(data.desks) == desks and len(data.ignored_seats) == 1
+
+
+def test_class_saved_in_rows_and_columns_keeps_its_plan():
+    folder = make_class("A", students=6, rows=2, cols=4, old_format=True, aisle_after_cols=[1, 9], aisle_after_rows=[0])
+    data = load()
+    assert data.desks == [(row, col) for row in (0, 3) for col in (0, 2, 5, 7)] and data.ignored_seats == []
+    assert data.seating_arrangement == {(0, 0): "s0", (0, 2): "s1", (0, 5): "s2", (0, 7): "s3", (3, 0): "s4", (3, 2): "s5"}
+    class_storage.save(folder, data)
+    # Student has no ==, so the students are compared as they are written.
+    assert class_storage.file_contents(load()) == class_storage.file_contents(data)
+
+
+@pytest.mark.parametrize("stops_at", ["seating_arrangement.csv", "settings.json"])
+def test_conversion_that_stops_halfway_keeps_the_plan(monkeypatch, stops_at):
+    folder = make_class("A", students=3, rows=2, cols=4, old_format=True, aisle_after_cols=[1])
+    data = load()
+    replace = class_storage._replace
+
+    def stop(new_file, file):
+        if file.name == stops_at:
+            raise OSError("stopped")
+        replace(new_file, file)
+    monkeypatch.setattr(class_storage, "_replace", stop)
+    with pytest.raises(OSError):
+        class_storage.save(folder, data)
+    header = (folder / "seating_arrangement.csv").read_text(encoding="utf-8").splitlines()[0]
+    assert header.startswith("desk_row" if stops_at == "settings.json" else "row")  # it really is halfway
+    assert json.loads((folder / "settings.json").read_text(encoding="utf-8"))["rows"] == 2
+    again = load()
+    assert (again.desks, again.seating_arrangement, again.ignored_seats) == (data.desks, data.seating_arrangement, [])
+
+
+@pytest.mark.parametrize("saved", [None, "large", 40, [40], [40, "wide"], [40, 1000], [0, 40], [True, True], {"a": 1, "b": 2}])
+def test_room_size_that_makes_no_sense_is_left_out(saved):
+    make_class("A", room_size=saved)
+    data = load()
+    assert data.room_size is None and len(data.desks) == 8
+
+
+def test_older_versions_cannot_misread_a_class():
+    folder = class_storage.create(ClassData("A"))
+    with pytest.raises(ValueError, match="newer version"):  # they turn the number of rows into an int first
+        int(json.loads((folder / "settings.json").read_text(encoding="utf-8"))["rows"])
+
+
+@pytest.mark.parametrize("content, message", [
+    ("row,col,student_id\n0,0,s0\n", "first line"), ("0,0,s0\n", "first line"), ("", "first line"),
+    ("desk_row,desk_col,student_id\n", "no desks"),
+])
+def test_damaged_room_is_refused(content, message):
+    (make_class("A") / "seating_arrangement.csv").write_text(content, encoding="utf-8")
+    with pytest.raises(ClassFileError, match=message):
+        load()
 
 
 def test_relative_photo_paths_start_at_the_program(tmp_path, monkeypatch):
@@ -75,9 +148,8 @@ def test_relative_photo_paths_start_at_the_program(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("saved, used", [(0, 1), (-3, 1), (1000, 20)])
 def test_grid_size_outside_the_limits_is_corrected(saved, used):
-    make_class("A", students=0, rows=saved, cols=saved)
-    data = load()
-    assert (data.rows, data.cols) == (used, used)
+    make_class("A", students=0, rows=saved, cols=saved, old_format=True)
+    assert len(load().desks) == used * used
 
 
 # --- damaged files ---------------------------------------------------------
@@ -103,7 +175,7 @@ def test_class_with_a_missing_file_is_refused(missing):
     ("seating_arrangement.csv", 'row,col,student_id\n0,0,"s0\n'),
 ])
 def test_damaged_file_is_refused(filename, content):
-    (make_class("A") / filename).write_text(content, encoding="utf-8")
+    (make_class("A", old_format=True) / filename).write_text(content, encoding="utf-8")
     with pytest.raises(ClassFileError, match=filename):
         load()
 
@@ -218,7 +290,7 @@ def test_leading_zeros_come_back_from_the_seating_plan():
     (["7"], ["007", "0007"]),        # two seats that fit
 ])
 def test_unclear_leading_zeros_are_not_guessed(ids, seats):
-    folder = make_class("A", seated=False)
+    folder = make_class("A", seated=False, old_format=True)
     write_students(folder, *ids)
     lines = "".join(f"0,{col},{student_id}\n" for col, student_id in enumerate(seats))
     (folder / "seating_arrangement.csv").write_text("row,col,student_id\n" + lines, encoding="utf-8")

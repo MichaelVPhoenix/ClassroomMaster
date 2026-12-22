@@ -37,8 +37,7 @@ def new_class(window, monkeypatch, name, rows, cols):
 def test_new_class_saves_its_grid(window, monkeypatch):
     new_class(window, monkeypatch, "7B", 3, 8)
     assert tab_names(window) == ["7B"]
-    saved = json.load(open("classes/7B/settings.json", encoding="utf-8"))
-    assert (saved["rows"], saved["cols"]) == (3, 8)
+    assert len(read_rows("7B", "seating_arrangement.csv")) == 24
 
 
 def test_opening_twice_reuses_the_tab(window):
@@ -368,7 +367,7 @@ def test_opening_with_unreadable_seats_asks(window, dialogs, answer):
     before = everything(folder)
     dialogs.answer = answer
     window.open_class("A")
-    assert dialogs.kinds() == ["question"] and "Seat 1-2: student ID s1" in dialogs.shown[0][2]
+    assert dialogs.kinds() == ["question"] and "Student ID s1" in dialogs.shown[0][2]
     assert len(window.class_tabs()) == (answer == QMessageBox.Yes)
     window.save_open_classes()
     if answer == QMessageBox.No:
@@ -420,3 +419,12 @@ def test_class_in_a_folder_with_a_very_long_name_can_be_deleted(window, dialogs)
         folder = make_class("y" * length)
     window.delete_class("A", class_storage.classes_folder() / folder.name)
     assert dialogs.kinds() == ["question", "information"] and os.listdir("classes") == []
+
+
+def test_refusing_a_room_with_the_old_first_line_changes_no_file(window, dialogs):
+    folder = make_class("A")  # new settings, but the seating plan of an older version
+    (folder / "seating_arrangement.csv").write_text("row,col,student_id\n0,0,s0\n", encoding="utf-8")
+    before = class_storage.read_files(folder)
+    window.open_class("A")
+    assert tab_names(window) == [] and "very old version" in dialogs.shown[0][2]
+    assert class_storage.read_files(folder) == before and sorted(p.name for p in folder.iterdir()) == sorted(before)

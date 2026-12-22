@@ -1,10 +1,8 @@
 """The files of an open class are changed by another program, for example Excel."""
-import json
 
 import pytest
 from PyQt5.QtCore import QEventLoop, QTimer
 from PyQt5.QtGui import QCloseEvent
-from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QDialog, QMessageBox
 
 import class_storage
@@ -204,37 +202,6 @@ def test_old_tab_can_still_save_after_a_half_finished_import(open_tab, window, d
     dialogs.shown.clear()
     assert tab.save_class_data() is True and dialogs.shown == []
     assert ids() == [f"s{i}" for i in range(6)]
-
-
-def type_rows(window, tab, text):
-    """A new number of rows that is not finished with Enter."""
-    window.show()
-    tab.rows_spinbox.setFocus()
-    tab.rows_spinbox.selectAll()
-    QTest.keyClicks(tab.rows_spinbox, text)
-    assert tab.rows == 2
-
-
-def saved_rows():
-    return json.loads((class_storage.classes_folder() / "A" / "settings.json").read_text(encoding="utf-8"))["rows"]
-
-
-def test_typed_grid_size_is_not_applied_to_a_tab_that_is_replaced(open_tab, window, dialogs):
-    tab = open_tab("A")
-    type_rows(window, tab, "3")
-    edit_elsewhere()
-    tab.save_class_data()
-    QApplication.processEvents()
-    window.hide()
-    assert dialogs.shown == [] and saved_rows() == 2 and "s9" in ids()
-
-
-def test_closing_a_tab_applies_a_typed_grid_size(open_tab, window):
-    tab = open_tab("A")
-    type_rows(window, tab, "3")
-    window.close_class_tab(1)
-    window.hide()
-    assert saved_rows() == 3
 
 
 NO_NAMES = {"headers": ["School ID", "Family Name", "Given Names"], "students": [["1", "Lovelace", "Ada"]]}

@@ -2,6 +2,8 @@ from PyQt5.QtWidgets import QApplication, QLabel, QFrame, QMenu
 from PyQt5.QtCore import Qt, QMimeData, QRect, pyqtSignal
 from PyQt5.QtGui import QDrag, QFont, QPainter, QPixmap
 
+WIDTH, HEIGHT = 120, 100  # of a seat on the screen
+STEP_WIDTH, STEP_HEIGHT = WIDTH // 2 + 2, HEIGHT // 2 + 2  # half a desk with half of the gap to the next one, see room.py
 STUDENT_DRAG = "application/x-classroommaster-student"  # marks a drag that holds a student ID
 
 
@@ -29,19 +31,20 @@ def set_fitting_font(painter, text, rect, fonts, flags=Qt.AlignCenter | Qt.TextW
 
 class SeatWidget(QLabel):
     """One seat: shows its student and reports what the user does. ClassTab decides what happens then."""
-    seat_clicked = pyqtSignal(int, int)          # row, col
+    seat_clicked = pyqtSignal(int, int)          # row, col of the desk, see room.py
     student_dropped = pyqtSignal(str, int, int)  # student ID, row, col
     remove_requested = pyqtSignal(int, int)      # row, col
 
-    def __init__(self, row, col, parent=None):
+    def __init__(self, row, col, number, parent=None):
         super().__init__(parent)
         self.row = row
         self.col = col
+        self.number = number  # what the user sees
         self.student = None
         self.selected = False
         self.has_photo = False
         self.press_position = None  # where the left button went down, until it is a click or a drag
-        self.setFixedSize(120, 100)
+        self.setFixedSize(WIDTH, HEIGHT)
         self.setFrameStyle(QFrame.Box)
         self.setAlignment(Qt.AlignCenter)
         self.setWordWrap(True)
@@ -62,7 +65,7 @@ class SeatWidget(QLabel):
         elif student:
             self.setText(self.name_in_lines())
         else:
-            self.setText(f"Seat\n{self.row + 1}-{self.col + 1}")
+            self.setText(f"Seat\n{self.number}")
         self.setToolTip(student.get_full_name() if student else "")
         self.update_style()
 

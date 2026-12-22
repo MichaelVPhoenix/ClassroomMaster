@@ -21,9 +21,11 @@ os.environ["CLASSROOMMASTER_DATA"] = __file__
 import pytest
 from PyQt5.QtCore import QEvent, QTimer
 from PyQt5.QtGui import QFont
-from PyQt5.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
+from PyQt5.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox
 
 import class_storage
+import room
+from PdfDialog import PdfDialog
 
 PROJECT = Path(__file__).resolve().parent.parent
 _app = QApplication.instance() or QApplication([])
@@ -40,11 +42,17 @@ def known_issue(number):
                              reason=f"{number}, see docs/KNOWN_ISSUES.md")
 
 
-def make_class(name, students=6, rows=2, cols=4, seated=True, prefix="s", folder=None, **settings):
-    """Write a class folder to ./classes and return its path."""
+def make_class(name, students=6, rows=2, cols=4, seated=True, prefix="s", folder=None, old_format=False, **settings):
+    """Write a class folder to ./classes and return its path.
+
+    old_format: as saved before the room editor existed, with rows, columns and aisles in the settings.
+    The room has a size, so the room editor shows the desks at the places where they are saved.
+    """
     path = Path("classes") / (folder or name)
     path.mkdir(parents=True, exist_ok=True)
-    data = {"class_name": name, "rows": rows, "cols": cols, "photo_folder_path": "", **settings}
+    grid = room.grid(rows, cols, settings.get("aisle_after_rows", ()), settings.get("aisle_after_cols", ()))
+    kind = {"rows": rows, "cols": cols} if old_format else {"rows": class_storage.NEWER_VERSION, "room_size": [40, 40]}
+    data = {"class_name": name, "photo_folder_path": "", **kind, **settings}
     (path / "settings.json").write_text(json.dumps(data), encoding="utf-8")
     with open(path / "students.csv", "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
@@ -53,10 +61,12 @@ def make_class(name, students=6, rows=2, cols=4, seated=True, prefix="s", folder
             writer.writerow([f"{prefix}{i}", f"Name{i}", f"Surname{i}", "", ""])
     with open(path / "seating_arrangement.csv", "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(["row", "col", "student_id"])
-        if seated:
-            for i in range(students):
-                writer.writerow([i // cols, i % cols, f"{prefix}{i}"])
+        writer.writerow(["row", "col", "student_id"] if old_format else class_storage.SEAT_COLUMNS)
+        seated_ids = [f"{prefix}{i}" for i in range(students)] if seated else []
+        if old_format:
+            writer.writerows([i // cols, i % cols, student_id] for i, student_id in enumerate(seated_ids))
+        else:
+            writer.writerows([*desk, *(seated_ids[i:i + 1] or [""])] for i, desk in enumerate(grid.values()))
     return path
 
 
@@ -73,7 +83,8 @@ def read_rows(folder, filename):
 
 
 def seats_on_disk(folder):
-    return {(int(r), int(c)): sid for r, c, sid in read_rows(folder, "seating_arrangement.csv")}
+    """{desk: student_id} of the taken seats."""
+    return {(int(r), int(c)): sid for r, c, sid in read_rows(folder, "seating_arrangement.csv") if sid}
 
 
 def seats_on_screen(tab):
@@ -91,6 +102,8 @@ class Dialogs:
         self.open_file = ""
         self.save_file = ""
         self.folder = ""
+        self.pdf_page = ("Portrait", "A4")  # None for "Cancel"
+        self.pdf_pages_offered = []         # what the page window showed when it opened
 
     def kinds(self):
         return [kind for kind, _, _ in self.shown]
@@ -111,6 +124,15 @@ def dialogs(tmp_path, monkeypatch):
 
     for kind in ("information", "warning", "critical", "question", "about"):
         monkeypatch.setattr(QMessageBox, kind, box(kind))
+
+    def choose_page(dialog):
+        d.pdf_pages_offered.append(dialog.get_page())
+        if d.pdf_page is None:
+            return QDialog.Rejected
+        dialog.orientation_box.setCurrentText(d.pdf_page[0])
+        dialog.paper_box.setCurrentText(d.pdf_page[1])
+        return QDialog.Accepted
+    monkeypatch.setattr(PdfDialog, "exec_", choose_page)
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: d.text))
     monkeypatch.setattr(QInputDialog, "getItem", staticmethod(lambda *a, **k: d.item))
     monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (d.open_file, "")))
@@ -154,7 +176,8 @@ def in_dialog(action):
         try:
             action(dialog)
         finally:
-            dialog.reject()
+            if dialog.isVisible():  # otherwise the action has closed it, and reject() would change the result
+                dialog.reject()
     QTimer.singleShot(0, run)
 
 
