@@ -5,7 +5,7 @@
 ## In short
 
 49 bugs are fixed in the code. There are no known open bugs.
-The fixes are committed on the branch `fix-bugs-add-tests-and-docs`, but **not in the `.exe` files**.
+The fixes are on `master`, but **not in the `.exe` files**.
 
 **Do not rely on `ClassroomMaster.exe`.** The one here and the one in `dist/` date from 2025-09-03.
 They contain none of the fixes, so they still have all the old bugs, including the ones that lose data.
@@ -13,7 +13,7 @@ Until you rebuild, start the app from the code: `.venv\Scripts\python.exe Classr
 
 | | |
 |---|---|
-| Last commit | 2026-12-22, on the branch `fix-bugs-add-tests-and-docs`. `master` is still at 2025-09-03 (`a360faa`) |
+| Last update on `master` | 2026-12-22 |
 | Tests | 313 pass, no expected failures |
 | Open bugs | none known, see [KNOWN_ISSUES.md](KNOWN_ISSUES.md) |
 
@@ -61,11 +61,10 @@ Excel removes leading zeros from student IDs ("00123" becomes "123"). The app no
 
 ## Next steps
 
-1. Merge the branch `fix-bugs-add-tests-and-docs` into `master`.
-2. Rebuild the `.exe` and try it (no `.exe` has been built from this code yet). It looks for `classes/` in its own folder, so put it where your classes are.
-3. Try the visible program on Windows. It has not been tried since the latest fixes.
-4. Try drag and drop with a real mouse.
-5. Try the new questions: change a class file in Excel, then drag a student onto a seat and answer "No".
+1. Rebuild the `.exe` and try it (no `.exe` has been built from this code yet). It looks for `classes/` in its own folder, so put it where your classes are.
+2. Try the visible program on Windows. It has not been tried since the latest fixes.
+3. Try drag and drop with a real mouse.
+4. Try the new questions: change a class file in Excel, then drag a student onto a seat and answer "No".
 
 ## Recent changes
 
@@ -76,7 +75,7 @@ Newest first. The `docs-updater` agent adds a line after each update.
 - 2026-12-22: KI-01 to KI-37 fixed. Drag and drop added, aisles finished, new `class_storage.py`. KI-38 to KI-48 found. 245 tests pass, 12 expected failures.
 - 2026-12-22: Aisles checked again. 7 tests added, KI-36 and KI-37 found, KI-01, KI-03 and KI-13 reach further than first noted. No app code changed.
 - 2026-12-22: First full code review, 108 tests, three checking agents with a hook, this documentation, `.gitignore` for pupils' data, requirements files. No app code changed.
-- Not dated: Aisles between seats added in `ClassTab.py` (not committed).
+- Not dated: Aisles between seats added in `ClassTab.py`.
 - 2025-09-03: Opening a class fixed, better PDF file names, clean-up (`a360faa`).
 - 2025-09-02: Class size and top margin in the PDF, button to unseat a student, PDF export fix, Tutor List import, grid size kept when reopening.
 - 2025-08-30: Better seating logic.
