@@ -1,4 +1,5 @@
 import logging
+import math
 import os
 from PyQt5.QtCore import Qt, QRect, QEvent, QThread, QTimer, pyqtSignal
 from PyQt5.QtGui import QPixmap, QFont, QPainter, QPen
@@ -13,7 +14,7 @@ import class_storage
 import room
 from PdfDialog import LARGEST_SEATS, ORIENTATIONS, PAPERS, PdfDialog
 from RoomEditor import RoomEditor
-from SeatWidget import STEP_HEIGHT, STEP_WIDTH, SeatWidget, drag_student, set_fitting_font
+from SeatWidget import HEIGHT, STEP_HEIGHT, STEP_WIDTH, WIDTH, SeatWidget, drag_student, set_fitting_font
 from StudentDialog import StudentDialog
 
 
@@ -59,6 +60,7 @@ class ClassTab(QWidget):
         self.class_name = data.class_name
         self.room_size = data.room_size  # None if the user has not chosen it
         self.desks = data.desks  # [(row, col)], sorted; room.py explains the numbers
+        self.desk_angles = data.angles  # {desk: angle} of the desks that do not stand straight
         self.students = data.students  # {student_id: Student}
         self.seating_arrangement = data.seating_arrangement  # {desk: student_id}
         self.ignored_seats = data.ignored_seats  # texts for the seats that could not be read
@@ -197,15 +199,16 @@ class ClassTab(QWidget):
         return next((seat for seat, sid in self.seating_arrangement.items() if sid == student_id), None)
 
     def edit_room(self):
-        """Let the user move, add and remove desks."""
+        """Let the user move, rotate, add and remove desks."""
         names = {student_id: student.get_full_name() for student_id, student in self.students.items()}
-        editor = RoomEditor(self.room_size, self.desks, self.seating_arrangement, names, self.folder, self)
+        editor = RoomEditor(self.room_size, self.desks, self.desk_angles, self.seating_arrangement, names, self.folder,
+                            self)
         changed = editor.exec_() == QDialog.Accepted and editor.is_changed()
         new_room = editor.get_room()
         editor.deleteLater()
         if not changed:
             return
-        self.room_size, self.desks, self.seating_arrangement = new_room
+        self.room_size, self.desks, self.desk_angles, self.seating_arrangement = new_room
         self.rebuild_room()
         if self.save_class_data():
             self.show_status(f"The room has {len(self.desks)} desks now.")
@@ -218,17 +221,19 @@ class ClassTab(QWidget):
             seat.deleteLater()
         self.seat_widgets = {}
         # Only the part of the room with desks in it, so that nobody has to scroll past an empty floor.
-        first_row, first_col = min(row for row, _ in self.desks), min(col for _, col in self.desks)
+        top, left, _, _ = room.box(self.desks, self.desk_angles)
         for number, (row, col) in enumerate(self.desks, 1):
-            seat = SeatWidget(row, col, number, self.room_widget)
+            seat = SeatWidget(row, col, number, self.room_widget, self.desk_angles.get((row, col), 0))
             seat.seat_clicked.connect(self.seat_clicked)
             seat.student_dropped.connect(self.drop_student)
             seat.remove_requested.connect(self.remove_student_from_seat)
-            seat.move((col - first_col) * STEP_WIDTH, (row - first_row) * STEP_HEIGHT)
+            # A seat at an angle is a larger widget with the same middle.
+            seat.move(round((col - left) * STEP_WIDTH + (WIDTH - seat.width()) / 2),
+                      round((row - top) * STEP_HEIGHT + (HEIGHT - seat.height()) / 2))
             seat.show()  # needed for new seats in a room that is already visible
             self.seat_widgets[(row, col)] = seat
-        depth, width = room.size(self.desks)
-        self.room_widget.setFixedSize(width * STEP_WIDTH, depth * STEP_HEIGHT)
+        depth, width = room.size(self.desks, self.desk_angles)
+        self.room_widget.setFixedSize(math.ceil(width * STEP_WIDTH), math.ceil(depth * STEP_HEIGHT))
         self.apply_seating_arrangement()
         self.clear_selection()
 
@@ -578,7 +583,7 @@ class ClassTab(QWidget):
         mm = printer.resolution() / 25.4
         page_w = printer.pageRect().width() - round(2 * mm)
         page_h = printer.pageRect().height() - round(2 * mm)
-        depth, width = room.size(self.desks)
+        depth, width = room.size(self.desks, self.desk_angles)
         start_y = round(20 * mm) + round(3 * mm)  # below the title
         return int(min(page_w * room.DESK / width, (page_h - start_y) * room.DESK / depth))
 
@@ -604,35 +609,47 @@ class ClassTab(QWidget):
 
         # Square seats, as large as the rest of the page allows
         start_y = title_y + round(3 * mm)
-        _, width = room.size(self.desks)
+        _, width = room.size(self.desks, self.desk_angles)
         cell_size = self.pdf_seat_size(printer)
-        start_x = round(mm) + (page_w - cell_size * width // room.DESK) // 2
-        first_row, first_col = min(row for row, _ in self.desks), min(col for _, col in self.desks)
+        start_x = round(mm) + int(page_w - cell_size * width / room.DESK) // 2
+        top, left, _, _ = room.box(self.desks, self.desk_angles)
 
         frame = QPen(Qt.black, 0.2 * mm)  # the normal pen is one dot wide, which is hardly visible
 
         for number, desk in enumerate(self.desks, 1):
-            x = start_x + (desk[1] - first_col) * cell_size // room.DESK
-            y = start_y + (desk[0] - first_row) * cell_size // room.DESK
+            x = start_x + int((desk[1] - left) * cell_size / room.DESK)
+            y = start_y + int((desk[0] - top) * cell_size / room.DESK)
             painter.setPen(frame)
-            painter.drawRect(x, y, cell_size, cell_size)
+            angle = self.desk_angles.get(desk, 0)
+            if angle:
+                painter.save()
+                painter.translate(x + cell_size / 2, y + cell_size / 2)
+                painter.rotate(angle)
+                painter.drawRect(-cell_size // 2, -cell_size // 2, cell_size, cell_size)
+                painter.restore()
+            else:
+                painter.drawRect(x, y, cell_size, cell_size)
+
+            # Names and photos stay upright. At an angle, they get the upright square that fits into the desk.
+            inner_size = int(cell_size / room.spread(angle) * 0.96) if angle else cell_size
+            x, y = x + (cell_size - inner_size) // 2, y + (cell_size - inner_size) // 2
 
             if desk not in self.seating_arrangement:
-                self._draw_seat_label(painter, x, y, cell_size, number)
+                self._draw_seat_label(painter, x, y, inner_size, number)
                 continue
 
             student = self.students[self.seating_arrangement[desk]]
             full_name = student.get_full_name()
             photo = QPixmap(student.photo_path) if student.photo_path else QPixmap()
             full_name, name_area, name_flags = self._place_for_name(
-                painter, full_name, x, y, cell_size, not photo.isNull())
+                painter, full_name, x, y, inner_size, not photo.isNull())
 
             if not photo.isNull():
                 scaled = photo.scaled(
-                    cell_size - 12, name_area.top() - y - 14,
+                    inner_size - 12, name_area.top() - y - 14,
                     Qt.KeepAspectRatio, Qt.SmoothTransformation
                 )
-                painter.drawPixmap(x + (cell_size - scaled.width()) // 2, y + 6, scaled)
+                painter.drawPixmap(x + (inner_size - scaled.width()) // 2, y + 6, scaled)
 
             painter.drawText(name_area, name_flags, full_name)
 
@@ -680,6 +697,7 @@ class ClassTab(QWidget):
                 class_name=self.class_name,
                 desks=self.desks,
                 room_size=self.room_size,
+                angles=self.desk_angles,
                 photo_folder_path=self.photo_folder_path,
                 students=self.students,
                 seating_arrangement=self.seating_arrangement,

@@ -16,16 +16,19 @@ ARROWS = {Qt.Key_Up: (-1, 0), Qt.Key_Down: (1, 0), Qt.Key_Left: (0, -1), Qt.Key_
 class DeskItem(QGraphicsItem):
     """One desk in the room editor, with the name of the student who sits there."""
 
-    def __init__(self, place, student_id, name):
+    def __init__(self, place, angle, student_id, name):
         super().__init__()
         self.student_id = student_id  # None for a free desk
         self.name = name
         self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable)
-        self.put(place)
+        self.setTransformOriginPoint(self.boundingRect().center())
+        self.put(place, angle)
 
-    def put(self, place):
-        """Let the desk stand at this (row, col)."""
+    def put(self, place, angle):
+        """Let the desk stand at this (row, col) and angle, see room.py."""
         self.place = place
+        self.angle = angle
+        self.setRotation(angle)
         self.setPos(place[1] * STEP_WIDTH, place[0] * STEP_HEIGHT)
 
     def boundingRect(self):
@@ -47,7 +50,13 @@ class DeskItem(QGraphicsItem):
                 font = QFont()
                 font.setPixelSize(size)
                 fonts.append(font)
-            area = QRect(8, 8, room.DESK * STEP_WIDTH - 16, room.DESK * STEP_HEIGHT - 16)
+            # The name stays upright, in the part of the desk that has space for it at this angle.
+            middle = self.boundingRect().center()
+            painter.translate(middle)
+            painter.rotate(-self.angle)
+            width, height = (int(length / room.spread(self.angle)) - 16
+                             for length in (room.DESK * STEP_WIDTH, room.DESK * STEP_HEIGHT))
+            area = QRect(-width // 2, -height // 2, width, height)
             set_fitting_font(painter, self.name, area, fonts)
             painter.setPen(Qt.black)
             painter.drawText(area, Qt.AlignCenter | Qt.TextWordWrap, self.name)
@@ -58,22 +67,22 @@ class RoomView(QGraphicsView):
     message = pyqtSignal(str)
     floor_changed = pyqtSignal()
 
-    def __init__(self, floor, desks, names):
+    def __init__(self, floor, desks, angles, names):
         """floor: (depth, width) of the room, see room.py. names: {student_id: name}
 
-        desks: {(row, col): student ID, or None for a free desk}
+        desks: {(row, col): student ID, or None for a free desk}. angles: {(row, col): angle}
         """
         super().__init__()
         self.names = names
         self.desks = []  # DeskItem
         self.floor = floor
-        self.history = []  # (floor, what state() returned) before each change
+        self.history = []  # (floor, what state() and angles() returned) before each change
         self.setScene(QGraphicsScene(self))
         self.setRenderHint(QPainter.Antialiasing)
         self.setDragMode(QGraphicsView.RubberBandDrag)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # the room always fits into the window
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.show_state(floor, desks)
+        self.show_state(floor, desks, angles)
 
     # --- what is shown ---
 
@@ -81,20 +90,24 @@ class RoomView(QGraphicsView):
         """{(row, col): student ID or None} of all desks as they stand now."""
         return {desk.place: desk.student_id for desk in self.desks}
 
-    def show_state(self, floor, desks):
+    def angles(self):
+        """{(row, col): angle} of the desks that do not stand straight."""
+        return {desk.place: desk.angle for desk in self.desks if desk.angle}
+
+    def show_state(self, floor, desks, angles):
         """Show this floor and these desks instead of the ones that are there."""
         self.floor = floor
         for desk in self.desks:
             self.scene().removeItem(desk)
         self.desks = []
         for place, student_id in desks.items():
-            self.add(place, student_id)
+            self.add(place, student_id, angles.get(place, 0))
         self.fit()
         self.viewport().update()
         self.floor_changed.emit()
 
-    def add(self, place, student_id=None):
-        desk = DeskItem(place, student_id, self.names.get(student_id, ""))
+    def add(self, place, student_id=None, angle=0):
+        desk = DeskItem(place, angle, student_id, self.names.get(student_id, ""))
         self.desks.append(desk)
         self.scene().addItem(desk)
         return desk
@@ -130,12 +143,12 @@ class RoomView(QGraphicsView):
 
     def remember(self):
         """Call this before every change: undo() comes back to here."""
-        self.history.append((self.floor, self.state()))
+        self.history.append((self.floor, self.state(), self.angles()))
 
-    def change(self, floor, desks):
+    def change(self, floor, desks, angles):
         """Replace the floor and all desks."""
         self.remember()
-        self.show_state(floor, desks)
+        self.show_state(floor, desks, angles)
 
     def undo(self):
         if self.history:
@@ -156,32 +169,52 @@ class RoomView(QGraphicsView):
         """Move desks by this many steps, but not out of the room. On top of another desk, they go back."""
         if not desks:
             return
-        for_rows, for_cols = zip(*(desk.place for desk in desks))
-        rows = max(-min(for_rows), min(rows, self.floor[0] - room.DESK - max(for_rows)))
-        cols = max(-min(for_cols), min(cols, self.floor[1] - room.DESK - max(for_cols)))
-        new_places = {desk: (desk.place[0] + rows, desk.place[1] + cols) for desk in desks}
-        others = [desk.place for desk in self.desks if desk not in new_places]
-        if not all(room.is_free(place, others) for place in new_places.values()):
-            self.message.emit("There is already a desk. Nothing was moved.")
-        elif rows or cols:
-            self.remember()
-            for desk, place in new_places.items():
-                desk.place = place
+        places, angles = [desk.place for desk in desks], self.angles()
+        if self.rearrange(desks, *room.moved(places, angles, *room.shift(places, angles, self.floor, rows, cols))):
             self.message.emit("")
-        for desk in desks:
-            desk.put(desk.place)
+        else:
+            self.message.emit("There is already a desk. Nothing was moved.")
+
+    def rotate_selected(self, degrees):
+        """Turn the selected desks together around their middle."""
+        desks = self.selected()
+        if not desks:
+            self.message.emit("Click the desks to rotate first.")
+            return
+        places, angles = room.turned([desk.place for desk in desks], self.angles(), degrees)
+        if any(needed > length + room.TOLERANCE for needed, length in zip(room.size(places, angles), self.floor)):
+            self.message.emit("The room is too small to rotate these desks.")
+        elif self.rearrange(desks, *room.moved(places, angles, *room.shift(places, angles, self.floor))):
+            self.message.emit("")
+        else:
+            self.message.emit("There is not enough space to rotate. Move the desks away from the others first.")
+
+    def rearrange(self, desks, places, angles):
+        """Let these desks stand at new places and angles. If other desks are in the way, they go back. Returns whether it worked."""
+        others = [desk.place for desk in self.desks if desk not in desks]
+        old_angles = self.angles()
+        possible = all(room.is_free(place, others, angles.get(place, 0), old_angles) for place in places)
+        if possible:
+            new = [(place, angles.get(place, 0)) for place in places]
+            if new != [(desk.place, desk.angle) for desk in desks]:
+                self.remember()
+        else:
+            new = [(desk.place, desk.angle) for desk in desks]
+        for desk, (place, angle) in zip(desks, new):
+            desk.put(place, angle)
+        return possible
 
     def add_desk(self, place=None):
         """Add a free desk at this place, or in the first gap."""
         places = [desk.place for desk in self.desks]
         if place is None:
-            place = room.free_place(places, self.floor)
+            place = room.free_place(places, self.floor, self.angles())
             if place is None:
                 self.message.emit("The room is full. Make it larger or move some desks.")
                 return
         else:
             place = tuple(max(0, min(n, length - room.DESK)) for n, length in zip(place, self.floor))
-            if not room.is_free(place, places):
+            if not room.is_free(place, places, 0, self.angles()):
                 self.message.emit("There is not enough space for a desk.")
                 return
         self.remember()
@@ -196,26 +229,26 @@ class RoomView(QGraphicsView):
         elif len(selected) == len(self.desks):
             QMessageBox.warning(self, "Remove Desks", "A room needs at least one desk.")
         elif self.may_unseat([desk.student_id for desk in selected if desk.student_id]):
-            self.change(self.floor, {desk.place: desk.student_id for desk in self.desks if desk not in selected})
+            self.change(self.floor, {desk.place: desk.student_id for desk in self.desks if desk not in selected},
+                        self.angles())
             self.message.emit("Removed 1 desk." if len(selected) == 1 else f"Removed {len(selected)} desks.")
 
     def set_floor(self, floor):
         """Give the room this size. The desks move only if they would stand outside."""
         if floor == self.floor:
             return
-        desks = self.state()
-        needed = room.size(desks)
-        if floor[0] < needed[0] or floor[1] < needed[1]:
+        desks, angles = self.state(), self.angles()
+        needed = room.size(desks, angles)
+        if any(length > new + room.TOLERANCE for length, new in zip(needed, floor)):
             depth, width = (room.whole_desks(length) // room.DESK for length in needed)
             self.message.emit(f"The desks need a room at least {width} desks wide and {depth} deep.")
             self.floor_changed.emit()  # the size boxes show the old size again
             return
-        up = max(0, max(row for row, _ in desks) + room.DESK - floor[0])
-        left = max(0, max(col for _, col in desks) + room.DESK - floor[1])
-        self.change(floor, {(row - up, col - left): student_id for (row, col), student_id in desks.items()})
+        places, angles = room.moved(list(desks), angles, *room.shift(list(desks), angles, floor))
+        self.change(floor, dict(zip(places, desks.values())), angles)
         self.message.emit("")
 
-    def use_places(self, floor, places):
+    def use_places(self, floor, places, angles):
         """Furnish the room anew. The student at the first desk gets the first new one, and so on."""
         places = sorted(places)
         seated = [student_id for _, student_id in sorted(self.state().items(), key=lambda desk: desk[0])]
@@ -226,7 +259,7 @@ class RoomView(QGraphicsView):
             if without_desk and desks[place] is None:
                 desks[place] = without_desk.pop(0)
         if self.may_unseat(without_desk):
-            self.change(floor, desks)
+            self.change(floor, desks, angles)
             self.message.emit("The room is furnished anew.")
 
     def may_unseat(self, student_ids):
@@ -252,8 +285,7 @@ class RoomView(QGraphicsView):
                  if desk.pos() != QPointF(desk.place[1] * STEP_WIDTH, desk.place[0] * STEP_HEIGHT)]
         if moved:
             position, (row, col) = moved[0].pos(), moved[0].place  # all of them were moved equally far
-            self.move_desks(moved, math.floor(position.y() / STEP_HEIGHT + 0.5) - row,
-                            math.floor(position.x() / STEP_WIDTH + 0.5) - col)
+            self.move_desks(moved, position.y() / STEP_HEIGHT - row, position.x() / STEP_WIDTH - col)
 
     def mouseDoubleClickEvent(self, event):
         """On a desk: select its whole island. On the floor: add a desk."""
@@ -265,18 +297,23 @@ class RoomView(QGraphicsView):
             self.add_desk((math.floor(position.y() / STEP_HEIGHT - room.DESK / 2 + 0.5),
                            math.floor(position.x() / STEP_WIDTH - room.DESK / 2 + 0.5)))
             return
-        island = [clicked]
+        island, angles = [clicked], self.angles()
         for desk in island:  # grows while it is searched
-            island += [other for other in self.desks if other not in island and room.touches(desk.place, other.place)]
+            island += [other for other in self.desks if other not in island and
+                       room.touches(desk.place, other.place, angles)]
         self.select(island)
 
     def keyPressEvent(self, event):
         if QApplication.mouseButtons() != Qt.NoButton:
             return  # a desk may be in the air: a question now would keep Qt from noticing where it is dropped
         if event.key() in ARROWS:
-            self.move_desks(self.selected(), *ARROWS[event.key()])
+            desks, (rows, cols) = self.selected(), ARROWS[event.key()]
+            step = room.FINE_STEP if all(desk.angle for desk in desks) else 1
+            self.move_desks(desks, rows * step, cols * step)
         elif event.key() in (Qt.Key_Delete, Qt.Key_Backspace):
             self.remove_selected()
+        elif event.key() == Qt.Key_R and event.modifiers() in (Qt.NoModifier, Qt.ShiftModifier):
+            self.rotate_selected(-room.TURN if event.modifiers() == Qt.ShiftModifier else room.TURN)
         elif event.matches(QKeySequence.Undo):
             self.undo()
         elif event.matches(QKeySequence.SelectAll):
@@ -288,8 +325,8 @@ class RoomView(QGraphicsView):
 class RoomEditor(QDialog):
     """Lets the user place the desks of a class freely. Nothing changes outside until get_room() is used."""
 
-    def __init__(self, room_size, desks, seating_arrangement, names, folder, parent=None):
-        """room_size: None if it was never chosen. names: {student_id: name}
+    def __init__(self, room_size, desks, angles, seating_arrangement, names, folder, parent=None):
+        """room_size: None if it was never chosen. angles: {desk: angle}. names: {student_id: name}
 
         folder: the class itself, which is not offered for copying.
         """
@@ -297,9 +334,10 @@ class RoomEditor(QDialog):
         self.folder = folder
         self.setWindowTitle("Edit Room")
         self.resize(1000, 700)
-        floor, places = room.furnished(desks, room_size)
-        self.view = RoomView(floor, {place: seating_arrangement.get(desk) for place, desk in zip(places, desks)}, names)
-        self.state_before = (floor, self.view.state())
+        floor, places, angles = room.furnished(desks, room_size, angles)
+        students = {place: seating_arrangement.get(desk) for place, desk in zip(places, desks)}
+        self.view = RoomView(floor, students, angles, names)
+        self.state_before = self.view.floor, self.view.state(), self.view.angles()
         self.width_spinbox = QSpinBox()
         self.depth_spinbox = QSpinBox()
         self.layout_box = QComboBox()
@@ -310,7 +348,7 @@ class RoomEditor(QDialog):
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
-        depth, width = room.size(self.view.state())
+        depth, width = room.size(self.view.state(), self.view.angles())
 
         size_group = QGroupBox("Room Size (in Desks)")
         size_layout = QHBoxLayout(size_group)
@@ -331,7 +369,7 @@ class RoomEditor(QDialog):
         for text, box, steps in (("Rows:", self.rows_spinbox, depth), ("Columns:", self.cols_spinbox, width)):
             layouts_layout.addWidget(QLabel(text))
             box.setRange(class_storage.MIN_GRID_SIZE, class_storage.MAX_GRID_SIZE)
-            box.setValue(steps // room.DESK)
+            box.setValue(int(steps) // room.DESK)
             layouts_layout.addWidget(box)
         layouts_layout.addWidget(self._button("Use This Layout", self.use_layout))
         layouts_layout.addStretch()
@@ -343,7 +381,7 @@ class RoomEditor(QDialog):
 
         help_label = QLabel(
             "Drag a desk to move it. Double-click a desk to select its whole island, or drag a frame around several desks. "
-            "Double-click the floor to add a desk. Students stay at their desk."
+            "Double-click the floor to add a desk. Press R or Shift+R to rotate the selected desks. Students stay at their desk."
         )
         help_label.setWordWrap(True)
         layout.addWidget(help_label)
@@ -352,6 +390,8 @@ class RoomEditor(QDialog):
         buttons = QHBoxLayout()
         buttons.addWidget(self._button("Add Desk", lambda: self.view.add_desk()))
         buttons.addWidget(self._button("Remove Desks", self.view.remove_selected))
+        buttons.addWidget(self._button("Rotate Left", lambda: self.view.rotate_selected(-room.TURN)))
+        buttons.addWidget(self._button("Rotate Right", lambda: self.view.rotate_selected(room.TURN)))
         buttons.addWidget(self._button("Undo", self.view.undo))
         buttons.addWidget(self.message_label, 1)
         buttons.addWidget(self._button("Done", self.accept))
@@ -404,15 +444,16 @@ class RoomEditor(QDialog):
             logging.error(f"Copying the room of {classes[label]} failed", exc_info=True)
             QMessageBox.warning(self, "Copy From Another Class", f"The class '{label}' cannot be read:\n\n{e}")
             return
-        self.view.use_places(*room.furnished(data.desks, data.room_size))
+        self.view.use_places(*room.furnished(data.desks, data.room_size, data.angles))
 
     def is_changed(self):
-        return (self.view.floor, self.view.state()) != self.state_before
+        return (self.view.floor, self.view.state(), self.view.angles()) != self.state_before
 
     def get_room(self):
-        """(room size, sorted desks, {desk: student_id})"""
+        """(room size, sorted desks, {desk: angle}, {desk: student_id})"""
         desks = self.view.state()
-        return self.view.floor, sorted(desks), {desk: student_id for desk, student_id in desks.items() if student_id}
+        students = {desk: student_id for desk, student_id in desks.items() if student_id}
+        return self.view.floor, sorted(desks), self.view.angles(), students
 
     def reject(self):
         """Cancel, Escape or the X of the window: ask before changes are lost."""

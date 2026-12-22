@@ -85,6 +85,77 @@ def test_desks_that_do_not_fit_are_left_out(line, desks):
     assert data.seating_arrangement == {(0, 0): "s0"} and len(data.desks) == desks and len(data.ignored_seats) == 1
 
 
+def write_seats(*lines):
+    folder = make_class("A", students=2)
+    (folder / "seating_arrangement.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_small_overlap_of_saved_desks_costs_no_seat():  # rounding can add up when desks are rotated again and again
+    write_seats("desk_row,desk_col,student_id,angle", "4,4,s0,0", "4,5.93,s1,0", "-0.06,0,,0")
+    data = load()
+    assert data.seating_arrangement == {(4, 4): "s0", (4, 5.93): "s1"} and len(data.desks) == 3 and data.ignored_seats == []
+
+
+def test_straight_desk_between_two_steps_is_saved_with_the_new_column():  # earlier versions would leave it out
+    folder = class_storage.create(class_storage.ClassData("A", [(1.879, 6.121), (4, 4)]))
+    assert (folder / "seating_arrangement.csv").read_text(encoding="utf-8").startswith("desk_row,desk_col,student_id,angle")
+    assert load().desks == [(1.879, 6.121), (4, 4)] and load().angles == {}
+
+
+@pytest.mark.parametrize("header", ["desk_row,desk_col,student_id", "desk_row,desk_col,student_id,angle"])
+def test_note_after_a_seat_is_no_angle(header):
+    note = "window" if header.endswith("student_id") else "0,window"
+    write_seats(header, f"4,4,s0,{note}")
+    assert load().seating_arrangement == {(4, 4): "s0"} and load().angles == {}
+
+
+def test_note_column_in_an_old_class_costs_no_seat():
+    folder = make_class("A", students=1, old_format=True)
+    (folder / "seating_arrangement.csv").write_text("row,col,student_id,note\n0,0,s0,window\n", encoding="utf-8")
+    assert load().seating_arrangement == {(0, 0): "s0"}
+
+
+def test_decimal_commas_from_excel_are_understood():
+    write_seats("desk_row;desk_col;student_id;angle", "0,5;3,414;s1;45")
+    assert load().seating_arrangement == {(0.5, 3.414): "s1"} and load().angles == {(0.5, 3.414): 45}
+
+
+def test_angles_are_saved():
+    desks, angles = [(0, 0), (0.5, 3.414), (4, 0)], {(0.5, 3.414): 45}
+    student = Student("Ada", "Example", student_id="s1")
+    folder = class_storage.create(class_storage.ClassData("A", desks, "", {"s1": student}, {(0.5, 3.414): "s1"}, angles=angles))
+    lines = (folder / "seating_arrangement.csv").read_text(encoding="utf-8").split()
+    assert lines == ["desk_row,desk_col,student_id,angle", "0,0,,0", "0.5,3.414,s1,45", "4,0,,0"]
+    data = load()
+    assert (data.desks, data.angles, data.seating_arrangement) == (desks, angles, {(0.5, 3.414): "s1"})
+
+
+def test_without_angles_the_file_stays_as_earlier_versions_know_it():
+    folder = make_class("A")
+    before = (folder / "seating_arrangement.csv").read_bytes()
+    class_storage.save(folder, load())
+    assert (folder / "seating_arrangement.csv").read_bytes() == before and before.startswith(b"desk_row,desk_col,student_id\r\n")
+
+
+@pytest.mark.parametrize("line, angle", [("4,4,s1,30", 30), ("4,4,s1,120", 30), ("4,4,s1,-15", 75), ("4,4,s1,90", 0),
+                                         ("4,4,s1,", 0), ("4,4,s1", 0)])
+def test_angles_are_read(line, angle):
+    folder = make_class("A", students=2)
+    (folder / "seating_arrangement.csv").write_text(f"desk_row,desk_col,student_id,angle\n{line}\n", encoding="utf-8")
+    data = load()
+    assert data.seating_arrangement == {(4, 4): "s1"} and data.angles.get((4, 4), 0) == angle and data.ignored_seats == []
+
+
+@pytest.mark.parametrize("line", ["4,4,s1,slanted", "4,4,s1,nan", "inf,4,s1,0", "nan,4,s1,0",
+                                  "1,2,s1,45",    # stands on the desk beside it
+                                  "0,20,s1,45"])  # stands in the wall
+def test_desks_at_an_angle_that_do_not_fit_are_left_out(line):
+    folder = make_class("A", students=2)
+    (folder / "seating_arrangement.csv").write_text(f"desk_row,desk_col,student_id,angle\n0,0,s0,0\n{line}\n", encoding="utf-8")
+    data = load()
+    assert data.desks == [(0, 0)] and data.seating_arrangement == {(0, 0): "s0"} and len(data.ignored_seats) == 1
+
+
 def test_class_saved_in_rows_and_columns_keeps_its_plan():
     folder = make_class("A", students=6, rows=2, cols=4, old_format=True, aisle_after_cols=[1, 9], aisle_after_rows=[0])
     data = load()

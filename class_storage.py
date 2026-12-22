@@ -31,6 +31,9 @@ DELETED = re.compile(r"\.deleted \d+")  # name of a folder that is just being de
 CLASS_FILES = ("settings.json", "students.csv", "seating_arrangement.csv")
 STUDENT_COLUMNS = ['student_id', 'name', 'surname', 'preferred_name', 'photo_path']
 SEAT_COLUMNS = ['desk_row', 'desk_col', 'student_id']
+# Follows them only if a desk stands at an angle or between two steps. Earlier versions refuse such a class, which is
+# better than leaving out desks, and can read all others.
+ANGLE_COLUMN = 'angle'
 # Saved as the number of rows. Versions without the room editor would misread the desks. They stop at this text and show it.
 NEWER_VERSION = "This class was saved by a newer version of ClassroomMaster."
 
@@ -48,6 +51,7 @@ class ClassData:
     students: dict = field(default_factory=dict)             # {student_id: Student}
     seating_arrangement: dict = field(default_factory=dict)  # {desk: student_id}
     room_size: tuple = None                                  # (depth, width) of the floor, None before it is chosen
+    angles: dict = field(default_factory=dict)               # {desk: angle} of the desks that do not stand straight
     ignored_seats: list = field(default_factory=list)        # not saved: texts for the seats load() had to leave out
 
 
@@ -193,15 +197,17 @@ def load(folder):
                              "from a backup or the Recycle Bin.")
     settings = _read_settings(folder)
     header, *seat_lines = _read_csv(folder / "seating_arrangement.csv") or [[]]
-    old_desks = None if header == SEAT_COLUMNS else _desks_in_rows(settings)
+    old_desks = None if header in (SEAT_COLUMNS, [*SEAT_COLUMNS, ANGLE_COLUMN]) else _desks_in_rows(settings)
     students = load_students(folder, seated_ids={line[2] for line in seat_lines if len(line) > 2})
-    desks, seating_arrangement, ignored_seats = _seats(folder, seat_lines, students, old_desks)
+    desks, angles, seating_arrangement, ignored_seats = _seats(folder, seat_lines, students, old_desks,
+                                                                with_angles=ANGLE_COLUMN in header[3:])
     if not desks:
         raise ClassFileError("seating_arrangement.csv contains no desks.")
     return ClassData(
         class_name=_saved_name(folder),
         desks=desks,
         room_size=_room_size(settings.get('room_size')),
+        angles=angles,
         photo_folder_path=str(settings.get('photo_folder_path') or ''),
         students=students,
         seating_arrangement=seating_arrangement,
@@ -279,23 +285,28 @@ def _desks_in_rows(settings):
     return room.grid(rows, cols, *aisles)
 
 
-def _seats(folder, lines, students, old_desks=None):
-    """(sorted desks, {desk: student_id}, texts for the lines left out because they fit no student or no free desk)
+def _seats(folder, lines, students, old_desks=None, with_angles=False):
+    """(sorted desks, {desk: angle}, {desk: student_id}, texts for the lines that fit no student or no free desk)
 
     Every line is a desk, with an empty student ID if nobody sits there.
     old_desks: {(row, col): desk} of a class saved in rows and columns. Its lines are only the taken seats.
+    with_angles: the fourth value of a line is an angle. Otherwise it is a note of the user, for example.
     """
-    desks, seats, ignored = list((old_desks or {}).values()), {}, []
+    desks, angles, seats, ignored = list((old_desks or {}).values()), {}, {}, []
     for line in lines:
         student_id = line[2] if len(line) > 2 else ''
         try:
-            desk = int(line[0]), int(line[1])
-        except (IndexError, ValueError):
-            desk = None
+            desk = _number(line[0]), _number(line[1])
+            angle = _number(line[3]) % 90 if with_angles and len(line) > 3 and line[3] else 0
+        except (IndexError, ValueError, OverflowError):  # OverflowError: "inf"
+            desk, angle = None, 0
         if old_desks is not None:
             desk = old_desks.get(desk)
-        elif desk and min(desk) >= 0 and max(desk) <= room.MAX_SIZE - room.DESK and room.is_free(desk, desks):
+        elif desk and _is_in_largest_room(desk, angle) and room.is_free(desk, desks, angle, angles,
+                                                                                 room.LOAD_TOLERANCE):
             desks.append(desk)
+            if angle:
+                angles[desk] = angle
             if not student_id:
                 continue
         else:
@@ -305,7 +316,17 @@ def _seats(folder, lines, students, old_desks=None):
         else:
             logging.warning(f"Ignored in seating_arrangement.csv of '{folder.name}': {line}")
             ignored.append(f"Student ID {student_id}" if student_id else f"Line: {','.join(line)}")
-    return sorted(desks), seats, ignored
+    return sorted(desks), angles, seats, ignored
+
+
+def _number(text):
+    """Also with a decimal comma, as Excel writes it in some countries."""
+    return room.tidy(float(text.replace(',', '.')))
+
+
+def _is_in_largest_room(desk, angle):
+    edges = room.box([desk], {desk: angle})
+    return min(edges) >= -room.LOAD_TOLERANCE and max(edges) <= room.MAX_SIZE + room.LOAD_TOLERANCE
 
 
 def _saved_name(folder):
@@ -372,10 +393,14 @@ def file_contents(data):
     }
     students = [[student.to_dict()[column] for column in STUDENT_COLUMNS] for student in data.students.values()]
     seats = [[*desk, data.seating_arrangement.get(desk, '')] for desk in sorted(data.desks)]
+    seat_columns = SEAT_COLUMNS
+    if data.angles or any(n != int(n) for desk in data.desks for n in desk):
+        seat_columns = [*SEAT_COLUMNS, ANGLE_COLUMN]
+        seats = [[row, col, student_id, data.angles.get((row, col), 0)] for row, col, student_id in seats]
     # The order matters if replacing stops halfway: seats without a student or place are ignored when loading.
     return {
         "students.csv": _csv_text(STUDENT_COLUMNS, students).encode('utf-8'),
-        "seating_arrangement.csv": _csv_text(SEAT_COLUMNS, seats).encode('utf-8'),
+        "seating_arrangement.csv": _csv_text(seat_columns, seats).encode('utf-8'),
         "settings.json": json.dumps(settings, indent=2).encode('utf-8'),
     }
 

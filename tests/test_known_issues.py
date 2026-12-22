@@ -220,10 +220,10 @@ def test_long_name_fits_on_a_photo_seat(tmp_path):
     seat = SeatWidget(0, 0, 1)
     seat.assign_student(Student("Christopher", "Montgomery", "Chris", str(tmp_path / "p.png"), "1"))
     image = seat.pixmap().toImage()
-    # The name is drawn in the area (5, 71) to (112, 95) and cut off there, so its border must stay white.
-    border = [(x, y) for x in (5, 112) for y in range(71, 96)] + [(x, y) for x in range(5, 113) for y in (71, 95)]
+    # The name is drawn in the area (5, 91) to (112, 115) and cut off there, so its border must stay white.
+    border = [(x, y) for x in (5, 112) for y in range(91, 116)] + [(x, y) for x in range(5, 113) for y in (91, 115)]
     assert {image.pixelColor(x, y).name() for x, y in border} == {"#ffffff"}, "the name is cut off"
-    inside = {image.pixelColor(x, y).name() for x in range(6, 112) for y in range(72, 95)}
+    inside = {image.pixelColor(x, y).name() for x in range(6, 112) for y in range(92, 115)}
     assert len(inside) > 1, "there is no name"
 
 

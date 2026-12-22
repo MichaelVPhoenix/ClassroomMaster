@@ -84,7 +84,8 @@ def read_rows(folder, filename):
 
 def seats_on_disk(folder):
     """{desk: student_id} of the taken seats."""
-    return {(int(r), int(c)): sid for r, c, sid in read_rows(folder, "seating_arrangement.csv") if sid}
+    return {(room.tidy(float(r)), room.tidy(float(c))): sid
+            for r, c, sid, *_ in read_rows(folder, "seating_arrangement.csv") if sid}
 
 
 def seats_on_screen(tab):

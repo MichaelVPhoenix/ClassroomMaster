@@ -1,14 +1,18 @@
 """Where desks can stand, and the window in which the user moves them."""
+import random
+
 import pytest
-from PyQt5.QtCore import QEvent, QPointF, Qt
-from PyQt5.QtGui import QColor, QMouseEvent
+from PyQt5.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt
+from PyQt5.QtGui import QColor, QContextMenuEvent, QDropEvent, QImage, QMouseEvent, QPainter, QPixmap, QRegion
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QMessageBox, QPushButton
+from PyQt5.QtWidgets import QApplication, QMessageBox, QPushButton, QWidget
 
 import class_storage
 import RoomEditor as editor_module
 import room
-from SeatWidget import STEP_HEIGHT, STEP_WIDTH
+import SeatWidget as seat_module
+from SeatWidget import STEP_HEIGHT, STEP_WIDTH, SeatWidget
+from Student import Student
 from conftest import in_dialog, make_class, read_rows, reopen, seats_on_disk, seats_on_screen
 
 TWO_ISLANDS = [(0, 0), (0, 2), (0, 5), (0, 7)]
@@ -79,10 +83,10 @@ def test_free_place_fills_a_gap_before_it_starts_a_new_row():
 
 
 def test_room_without_a_size_gets_space_on_every_side():
-    floor, desks = room.furnished([(0, 0), (0, 3)], None)
+    floor, desks, _ = room.furnished([(0, 0), (0, 3)], None)
     assert floor == (2 + 2 * room.MARGIN, 6 + 2 * room.MARGIN) and desks == [(4, 4), (4, 7)]
-    assert room.furnished([(0, 0), (0, 3)], (10, 20)) == ((10, 20), [(0, 0), (0, 3)])  # chosen: nothing moves
-    assert room.furnished([(0, 0), (6, 11)], (4, 20)) == ((8, 20), [(0, 0), (6, 11)])  # no desk stands outside
+    assert room.furnished([(0, 0), (0, 3)], (10, 20)) == ((10, 20), [(0, 0), (0, 3)], {})  # chosen: nothing moves
+    assert room.furnished([(0, 0), (6, 11)], (4, 20)) == ((8, 20), [(0, 0), (6, 11)], {})  # no desk stands outside
     largest = room.furnished(room.LAYOUTS["Islands of 4"](20, 20), None)[0]
     assert max(largest) <= room.MAX_SIZE
 
@@ -140,6 +144,304 @@ def test_desks_stop_at_the_wall(open_tab):
         view.move_desks(view.selected(), -50, 0)
     edit_room(tab, action)
     assert tab.desks == [(0, 0), (0, 2), (0, 16), (0, 18)]
+
+
+# --- desks at an angle ------------------------------------------------------
+
+def test_turned_desk_needs_more_space():
+    assert room.size([(4, 4)], {(4, 4): 45}) == (2.828, 2.828) and room.size([(4, 4)]) == (2, 2)
+    assert room.is_free((0, 2), [(0, 0)]) and not room.is_free((0, 2), [(0, 0)], 45)
+    assert room.is_free((0, 2.42), [(0, 0)], 45) and room.is_free((0, 2.83), [(0, 0)], 45, {(0, 0): 45})
+    assert not room.is_free((0, 2.6), [(0, 0)], 45, {(0, 0): 45})
+    assert room.is_free((1.414, 1.414), [(0, 0)], 45, {(0, 0): 45})  # edge to edge, although their squares overlap
+
+
+@pytest.mark.parametrize("degrees", [15, -15, 45, 90])
+def test_turned_island_stays_together(degrees):
+    desks, angles = room.LAYOUTS["Islands of 6"](2, 3), {}
+    for step in range(1, 360 // abs(degrees) + 1):
+        desks, angles = room.turned(desks, angles, degrees)
+        assert all(room.is_free(desk, desks[:i], angles.get(desk, 0), angles) for i, desk in enumerate(desks))
+        assert [angles.get(desk, 0) for desk in desks] == [step * degrees % 90] * 6 and len(set(desks)) == 6
+        assert room.touches(desks[0], desks[1], angles) and not room.touches(desks[0], desks[4], angles)  # only a corner
+    assert angles == {} and desks == room.LAYOUTS["Islands of 6"](2, 3)
+
+
+def test_mixed_group_at_the_wall():
+    desks, angles = [(4, 4), (4, 8)], {(4, 8): 45}  # the second one needs 0.414 steps more on every side
+    assert room.shift(desks, angles, (20, 20), 0, 50) == (0, 9)  # up to 9.586, but the straight desk stays on whole steps
+    assert room.shift(desks, angles, (20, 20), -50, 0) == (-3, 0)
+    assert room.shift(desks, angles, (20, 20), 50, -50) == (13, -4)
+    # Here it has no whole step to stand on. Staying in the room is more important.
+    rows, cols = room.shift(desks, angles, (3, 20))
+    assert room.box(*room.moved(desks, angles, rows, cols))[2] <= 3 + room.TOLERANCE and cols == 0
+
+
+def test_desks_rotated_one_by_one_and_then_together(open_tab):
+    tab = open_tab("A", students=2, rows=1, cols=2, aisle_after_cols=[0])
+    edit_room(tab, lambda view: view.move_desks(view.desks, 10, 10))
+
+    def action(view):
+        view.move_desks([view.desks[1]], 0, 2)
+        for desks in ([view.desks[0]], [view.desks[1]], view.desks):
+            view.select(desks)
+            for _ in range(3):
+                view.rotate_selected(-room.TURN)
+    edit_room(tab, action)
+    assert tab.desk_angles == {} and len(tab.desks) == 2
+    assert any(isinstance(n, float) for desk in tab.desks for n in desk)  # they cannot both be on whole steps
+    again = reopen("A")
+    assert (again.desks, again.seating_arrangement) == (tab.desks, tab.seating_arrangement) and len(tab.seating_arrangement) == 2
+
+
+def test_new_desk_stands_below_a_rotated_one():
+    assert room.free_place([(4, 4)], (20, 20), {(4, 4): 45}) == (7, 4)
+
+
+def test_rotating_an_island_keeps_its_students(open_tab):
+    tab = open_tab("A", students=4, rows=1, cols=2, aisle_after_cols=[1])
+    edit_room(tab, lambda view: view.move_desks(view.desks, 10, 10))
+
+    def action(view):
+        view.select(view.desks)
+        view.rotate_selected(30)
+        assert {desk.angle for desk in view.desks} == {30} and len(view.history) == 1
+    edit_room(tab, action)
+    left, right = tab.desks  # clockwise: the right desk is the lower one now
+    assert right[0] - left[0] == pytest.approx(1, abs=0.01) and right[1] - left[1] == pytest.approx(1.732, abs=0.01)
+    assert tab.seating_arrangement == {left: "s0", right: "s1"} == seats_on_screen(tab) == seats_on_disk("A")
+    again = reopen("A")
+    assert (again.desks, again.desk_angles) == (tab.desks, tab.desk_angles) and set(tab.desk_angles.values()) == {30}
+
+
+def test_rotating_back_leaves_straight_desks_on_whole_steps(open_tab):
+    tab = open_tab("A", students=2, rows=1, cols=2)
+
+    def action(view):  # in the corner of the room, so the desks have to move away from the wall
+        view.select(view.desks)
+        for degrees in (15, 15, -15, -15):
+            view.rotate_selected(degrees)
+            top, left, _, _ = room.box(view.state(), view.angles())
+            assert top >= 0 and left >= 0
+    edit_room(tab, action)
+    assert tab.desk_angles == {} and all(isinstance(n, int) for desk in tab.desks for n in desk)
+
+
+def test_desk_between_others_cannot_rotate(open_tab):
+    tab = open_tab("A", students=0, rows=1, cols=3)
+
+    def run(editor):
+        editor.view.select([desk_at(editor.view, (0, 2))])
+        press(editor, "Rotate Right")
+        assert "not enough space" in editor.message_label.text() and editor.view.history == []
+        press(editor, "Done")
+    in_dialog(run)
+    tab.edit_room()
+    assert tab.desk_angles == {} and tab.desks == [(0, 0), (0, 2), (0, 4)]
+
+
+def test_buttons_and_keys_rotate_and_undo_takes_it_back(open_tab):
+    tab = open_tab("A", students=1, rows=1, cols=1)
+
+    def run(editor):
+        view = editor.view
+        press(editor, "Rotate Right")
+        assert "Click the desks" in editor.message_label.text()
+        view.select(view.desks)
+        press(editor, "Rotate Right")
+        QTest.keyClick(view, Qt.Key_R)
+        assert view.desks[0].angle == 30
+        QTest.keyClick(view, Qt.Key_R, Qt.ShiftModifier)
+        assert view.desks[0].angle == 15
+        press(editor, "Rotate Left")
+        press(editor, "Rotate Left")
+        assert view.desks[0].angle == 75  # looks the same as -15
+        for angle in (0, 15, 30, 15, 0):
+            view.undo()
+            assert view.desks[0].angle == angle
+        press(editor, "Done")
+    in_dialog(run)
+    tab.edit_room()
+
+
+def test_desks_at_an_angle_move_in_fine_steps(open_tab):
+    class_storage.create(class_storage.ClassData("Room", [(4, 4), (8, 4)], room_size=(20, 20), angles={(4, 4): 45}))
+    tab = reopen("Room")
+
+    def action(view):
+        view.select([desk_at(view, (4, 4))])
+        QTest.keyClick(view, Qt.Key_Right)
+        assert (4, 4.25) in view.state()
+        view.select([desk_at(view, (8, 4))])
+        QTest.keyClick(view, Qt.Key_Right)
+        assert (8, 5) in view.state()
+        view.move_desks([desk_at(view, (4, 4.25))], -10, 0)
+        assert room.box([desk.place for desk in view.desks if desk.angle], view.angles())[0] == 0  # at the wall
+    edit_room(tab, action)
+
+
+def test_arrow_keys_with_a_mixed_or_empty_selection(open_tab):
+    class_storage.create(class_storage.ClassData("Room", [(4, 4), (8, 4)], room_size=(20, 20), angles={(4, 4): 45}))
+    tab = reopen("Room")
+
+    def action(view):
+        view.select([])
+        QTest.keyClick(view, Qt.Key_Right)
+        assert sorted(view.state()) == [(4, 4), (8, 4)] and view.history == []
+        view.select(view.desks)
+        QTest.keyClick(view, Qt.Key_Right)  # one desk stands straight: a whole step for both
+        assert sorted(view.state()) == [(4, 5), (8, 5)]
+    edit_room(tab, action)
+
+
+def test_room_of_another_class_is_copied_with_its_angles(open_tab, dialogs):
+    class_storage.create(class_storage.ClassData("B", [(4, 4), (8, 4)], room_size=(20, 20), angles={(4, 4): 45}))
+    tab = open_tab("A", students=2)
+    dialogs.item = ("B", True)
+    in_dialog(lambda editor: (editor.copy_room(), editor.accept()))
+    tab.edit_room()
+    assert tab.desks == [(4, 4), (8, 4)] and tab.desk_angles == {(4, 4): 45} == reopen("A").desk_angles
+
+
+def test_seat_at_an_angle_takes_clicks_and_students(open_tab):
+    student = Student("Ada", LONG_NAME.strip(), student_id="s0")
+    class_storage.create(class_storage.ClassData(
+        "Room", [(4, 4), (5.414, 5.414)], "", {"s0": student}, {(4, 4): "s0"}, angles={(4, 4): 45, (5.414, 5.414): 45}))
+    tab = reopen("Room")
+    tab.resize(900, 600)
+    first, second = tab.seat_widgets[(4, 4)], tab.seat_widgets[(5.414, 5.414)]
+    assert first.geometry().intersects(second.geometry())  # only their empty corners
+    for seat in (first, second):
+        assert tab.room_widget.childAt(seat.geometry().center()) is seat
+        assert tab.room_widget.childAt(seat.geometry().topLeft()) is not seat
+        assert tab.room_widget.rect().contains(seat.geometry())
+    assert colour_at(tab.room_widget.grab().toImage(), first.geometry().center() + QPoint(0, 70)) == "#d4edda"
+    tab.selected_student_id = "s0"
+    QTest.mouseClick(second, Qt.LeftButton, Qt.NoModifier, second.rect().center())
+    assert seats_on_disk("Room") == {(5.414, 5.414): "s0"} == seats_on_screen(tab)
+    second.remove_student()
+    assert seats_on_disk("Room") == {}
+
+
+DOUBLE_BARRELLED = ("Anne-Charlotte", "Montgomery-Featherstonehaugh")
+
+
+def photo_file(tmp_path):
+    picture = QPixmap(60, 60)
+    picture.fill(QColor("#ff00ff"))
+    assert picture.save(str(tmp_path / "p.png"))
+    return str(tmp_path / "p.png")
+
+
+@pytest.mark.parametrize("angle", [15, 45])
+def test_long_name_is_not_cut_off_on_a_photo_seat_at_an_angle(tmp_path, monkeypatch, angle):
+    drawn = []
+
+    class RecordingPainter(QPainter):
+        def drawText(self, area, flags, text):
+            drawn.append((area, self.fontMetrics().boundingRect(area, flags, text), text))
+            super().drawText(area, flags, text)
+
+    monkeypatch.setattr(seat_module, "QPainter", RecordingPainter)
+    seat = SeatWidget(0, 0, 1, angle=angle)
+    seat.assign_student(Student(*DOUBLE_BARRELLED, "", photo_file(tmp_path), "s0"))
+    (area, needed, text), = drawn
+    assert text == " ".join(DOUBLE_BARRELLED)
+    assert needed.width() <= area.width() and needed.height() <= area.height(), "the name is cut off"
+    assert seat.pixmap().rect().contains(area) and seat.upright_area().width() == seat.pixmap().width()
+
+
+@pytest.mark.parametrize("state", ["empty", "student", "photo"])
+@pytest.mark.parametrize("selected", [False, True])
+def test_seat_at_an_angle_is_painted(tmp_path, state, selected):
+    seat = SeatWidget(0, 0, 7, angle=45)
+    if state != "empty":
+        seat.assign_student(Student("Ada", "Example", "", photo_file(tmp_path) if state == "photo" else "", "s0"))
+    seat.set_selected(selected)
+    image = QImage(seat.size(), QImage.Format_ARGB32)
+    image.fill(QColor("#000080"))
+    seat.render(image, QPoint(), QRegion(), QWidget.RenderFlags(QWidget.DrawChildren))
+    middle = seat.width() // 2
+    background = {False: {"empty": "#f9f9f9", "student": "#d4edda", "photo": "#d4edda"}[state], True: "#ffe5d9"}[selected]
+    assert image.pixelColor(middle, 14).name() == background  # near the upper tip of the desk
+    assert image.pixelColor(4, 4).name() == "#000080"         # the corner belongs to the seats behind
+    area = seat.upright_area()
+    colours = {image.pixelColor(x, y).name() for x in range(area.left(), area.right())
+               for y in range(area.top(), area.bottom())}
+    assert ("#ff00ff" in colours) == (state == "photo")
+    assert any(QColor(colour).lightness() < 60 for colour in colours), "no text"
+
+
+def two_diagonal_seats():
+    """Two seats at 45 degrees, edge to edge, so that their upright squares overlap."""
+    students = {f"s{i}": Student("Ada", f"Example{i}", student_id=f"s{i}") for i in range(2)}
+    class_storage.create(class_storage.ClassData(
+        "Room", [(4, 4), (5.414, 5.414)], "", students, {(4, 4): "s0"}, angles={(4, 4): 45, (5.414, 5.414): 45}))
+    tab = reopen("Room")
+    return tab, tab.seat_widgets[(4, 4)], tab.seat_widgets[(5.414, 5.414)]
+
+
+def test_corner_of_a_seat_at_an_angle_reaches_the_seat_behind_it():
+    tab, first, second = two_diagonal_seats()
+    overlap = first.geometry().intersected(second.geometry())
+    points = [QPoint(x, y) for x in range(overlap.left(), overlap.right()) for y in range(overlap.top(), overlap.bottom())]
+    for seat, other in ((first, second), (second, first)):  # one of them lies on top, both must be reachable
+        behind = [p for p in points if seat.mask().contains(p - seat.pos()) and not other.mask().contains(p - other.pos())]
+        assert behind and all(tab.room_widget.childAt(p) is seat for p in behind)
+
+
+def test_drop_and_right_click_on_a_seat_at_an_angle(monkeypatch):
+    tab, first, second = two_diagonal_seats()
+    data = QMimeData()
+    data.setData(seat_module.STUDENT_DRAG, b"s0")
+    centre = second.rect().center()
+    second.dropEvent(QDropEvent(QPointF(centre), Qt.MoveAction, data, Qt.LeftButton, Qt.NoModifier))
+    assert seats_on_disk("Room") == {(5.414, 5.414): "s0"} == seats_on_screen(tab)
+    monkeypatch.setattr(seat_module.QMenu, "exec_", lambda menu, position: menu.actions()[0])
+    QApplication.sendEvent(second, QContextMenuEvent(QContextMenuEvent.Mouse, centre))
+    assert seats_on_disk("Room") == {} == seats_on_screen(tab)
+
+
+def test_random_rotations_and_moves_keep_the_room_valid():
+    random_ = random.Random(1)
+    floor = (20, 24)
+    places = room.moved(sorted(room.grid(2, 5, (), (1, 3)).values()), {}, 6, 6)[0]
+    names = {f"s{i}": f"Ada {i}" for i in range(len(places))}
+    view = editor_module.RoomView(floor, dict(zip(places, names)), {}, names)
+    changes = {"rotated": 0, "moved": 0}
+    for step in range(600):
+        if random_.random() < 0.3:  # a whole island, otherwise any few desks
+            island = [random_.choice(view.desks)]
+            for desk in island:
+                island += [o for o in view.desks if o not in island and room.touches(desk.place, o.place, view.angles())]
+            view.select(island)
+        else:
+            view.select(random_.sample(view.desks, random_.choice([1, 1, 2, 3, len(view.desks)])))
+        before = view.state(), view.angles()
+        if random_.random() < 0.5:
+            view.rotate_selected(random_.choice([-1, 1]) * room.TURN)
+            kind = "rotated"
+        else:
+            view.move_desks(view.selected(), random_.uniform(-4, 4), random_.uniform(-4, 4))
+            kind = "moved"
+        changes[kind] += (view.state(), view.angles()) != before
+
+        state, angles = view.state(), view.angles()
+        assert len(state) == len(places), f"step {step}: two desks have the same place"
+        desks = list(state)
+        for i, desk in enumerate(desks):
+            assert room.is_free(desk, desks[:i], angles.get(desk, 0), angles, room.LOAD_TOLERANCE), f"step {step}"
+        top, left, bottom, right = room.box(desks, angles)
+        assert min(top, left) >= -room.LOAD_TOLERANCE and bottom <= floor[0] + room.LOAD_TOLERANCE, f"step {step}"
+        assert right <= floor[1] + room.LOAD_TOLERANCE, f"step {step}"
+
+        if step % 20 == 19:
+            students = {sid: Student("Ada", sid, student_id=sid) for sid in names}
+            data = class_storage.ClassData(f"R{step}", sorted(state), "", students, dict(state), floor, angles)
+            loaded = class_storage.load(class_storage.create(data))
+            assert loaded.ignored_seats == [] and loaded.seating_arrangement == state, f"step {step}"
+            assert (loaded.desks, loaded.angles) == (sorted(state), angles), f"step {step}"
+    assert min(changes.values()) > 60, changes  # enough of the steps did something
 
 
 # --- the size of the room --------------------------------------------------
@@ -316,7 +618,7 @@ def test_undo_takes_back_one_step_at_a_time(open_tab):
         first = view.state()
         view.add_desk()
         second = view.state()
-        view.use_places((8, 12), TWO_ISLANDS + [(4, 0), (4, 2)])
+        view.use_places((8, 12), TWO_ISLANDS + [(4, 0), (4, 2)], {})
         QTest.keyClick(view, Qt.Key_Z, Qt.ControlModifier)
         assert view.state() == second
         view.undo()

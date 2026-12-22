@@ -117,6 +117,68 @@ def test_automatic_page_gives_the_largest_seats(open_tab, export, dialogs, rows,
     assert (width > height) == wide
 
 
+def test_desks_at_an_angle_stay_on_the_page(open_tab, dialogs, monkeypatch):
+    corners, texts = [], []
+
+    class RecordingPainter(QPainter):
+        def drawRect(self, *args):
+            page = self.device().pageRect()
+            polygon = self.transform().mapToPolygon(QRect(*args))
+            corners.append([(point.x() / page.width(), point.y() / page.height()) for point in polygon])
+            super().drawRect(*args)
+
+        def drawText(self, *args):
+            texts.append((args[-1], self.transform().isRotating()))
+            super().drawText(*args)
+
+    desks, angles = room.moved(*room.turned(room.LAYOUTS["Islands of 6"](2, 3), {}, 30), 4, 4)
+    student = Student("Ada", "Example", student_id="s0")
+    class_storage.create(class_storage.ClassData("Room", desks, "", {"s0": student}, {desks[0]: "s0"}, angles=angles))
+    monkeypatch.setattr(class_tab_module, "QPainter", RecordingPainter)
+    dialogs.save_file = "plan.pdf"
+    reopen("Room").export_to_pdf()
+    assert dialogs.kinds() == ["information"] and len(corners) == 6
+    assert all(0 <= x <= 1 and 0 <= y <= 1 for desk in corners for x, y in desk)
+    assert all(desk[0][0] != pytest.approx(desk[3][0], abs=0.001) for desk in corners)  # the left edge is slanted
+    assert ("Ada Example", False) in texts and not any(slanted for _, slanted in texts)  # all texts are upright
+
+
+def test_large_room_with_angles_and_photos_stays_on_the_page(dialogs, monkeypatch, tmp_path):
+    inside, photos = [], []
+
+    class RecordingPainter(QPainter):
+        def check(self, rect):
+            page = self.device().pageRect()
+            area = self.transform().mapRect(rect)
+            inside.append(area.left() >= 0 and area.top() >= 0 and area.right() <= page.width()
+                          and area.bottom() <= page.height())
+
+        def drawRect(self, *args):
+            self.check(QRect(*args))
+            super().drawRect(*args)
+
+        def drawPixmap(self, x, y, pixmap):
+            self.check(QRect(x, y, pixmap.width(), pixmap.height()))
+            photos.append(self.transform().isRotating())
+            super().drawPixmap(x, y, pixmap)
+
+    picture = QPixmap(60, 60)
+    picture.fill(Qt.red)
+    assert picture.save(str(tmp_path / "p.png"))
+    desks = [(row * 3 + 0.5, col * 3 + 0.5) for row in range(20) for col in range(20)]
+    angles = {desk: (15, 45, 75)[i % 3] for i, desk in enumerate(desks) if i % 7 == 0 or i in (19, 380, 399)}
+    seats = {desks[0]: "s0", desks[1]: "s1", desks[399]: "s2"}
+    students = {sid: Student("Ada", sid, "", str(tmp_path / "p.png"), sid) for sid in seats.values()}
+    class_storage.create(class_storage.ClassData("Room", desks, "", students, seats, angles=angles))
+    monkeypatch.setattr(class_tab_module, "QPainter", RecordingPainter)
+    tab = reopen("Room")
+    assert len(tab.desks) == 400 and tab.desk_angles == angles and len(tab.seating_arrangement) == 3
+    dialogs.save_file = "plan.pdf"
+    tab.export_to_pdf()
+    assert dialogs.kinds() == ["information"]
+    assert len(photos) == 3 and not any(photos) and len(inside) == 403 and all(inside)
+
+
 def test_empty_floor_does_not_shrink_the_seats(open_tab, export):
     class_storage.create(class_storage.ClassData("Small", [(0, 0), (0, 2)]))
     class_storage.create(class_storage.ClassData("Large", [(60, 40), (60, 42)], room_size=(100, 100)))

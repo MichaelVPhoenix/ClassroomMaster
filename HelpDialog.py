@@ -141,8 +141,9 @@ class HelpDialog(QDialog):
             <ol>
                 <li><strong>Start from a layout:</strong> Choose rows, pairs, islands or a U-shape and click "Use This Layout". Or copy the room of another class</li>
                 <li><strong>Set the room size:</strong> Up to 50 desks wide and deep. The seating plan and the PDF show only the part with desks in it</li>
-                <li><strong>Move desks:</strong> Drag a desk, or use the arrow keys. Desks snap into place in steps of half a desk</li>
+                <li><strong>Move desks:</strong> Drag a desk, or use the arrow keys. Desks snap into place in steps of half a desk, rotated desks in finer steps</li>
                 <li><strong>Move an island:</strong> Double-click one of its desks to select all of it, then drag it. Or drag a frame around the desks</li>
+                <li><strong>Rotate desks:</strong> Select a desk or an island and click "Rotate Left" or "Rotate Right", or press Shift+R or R. Every click turns it by 15 degrees. For a slanted island, place its desks side by side first, then rotate all of it</li>
                 <li><strong>Add a desk:</strong> Double-click the floor, or click "Add Desk"</li>
                 <li><strong>Remove desks:</strong> Select them and press Delete. The app asks before anyone loses a seat</li>
                 <li><strong>Click "Done"</strong> - students stay at their desk, and the PDF shows the same room. "Undo" takes back one step, "Cancel" everything</li>
