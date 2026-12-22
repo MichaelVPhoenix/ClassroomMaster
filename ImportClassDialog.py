@@ -11,7 +11,7 @@ class ImportClassDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Import Class from HTML")
         self.setModal(True)
-        self.setMinimumSize(500, 400)
+        self.setMinimumWidth(500)  # no fixed height, so that the dialog can grow with the preview
         self.parser = None
         self.selected_class = None
         self.import_mode = 'single'
@@ -102,33 +102,20 @@ class ImportClassDialog(QDialog):
                 # Import the parser
                 from html_parser import HTMLClassParser
 
-                self.parser = HTMLClassParser()
-                classes_data = self.parser.parse_html_file(filename)
+                parser = HTMLClassParser()
+                classes_data = parser.parse_html_file(filename)
 
                 if not classes_data:
                     QMessageBox.warning(self, "Warning", "No classes found in the HTML file.")
                     return
 
-                # Update UI
+                # Only now replace the previous file, so that the list always belongs to the parser
+                self.parser = parser
                 self.file_path_label.setText(os.path.basename(filename))
                 self.populate_class_list()
 
             except Exception as e:
                 QMessageBox.critical(self, "Error", f"Failed to parse HTML file:\n{str(e)}")
-
-    def populate_class_list(self):
-        """Populate the class list with found classes"""
-        self.class_list.clear()
-
-        if self.parser:
-            for class_name in self.parser.get_class_names():
-                class_data = self.parser.get_class_data(class_name)
-                student_count = len(class_data["students"])
-
-                item_text = f"{class_name} ({student_count} students)"
-                item = QListWidgetItem(item_text)
-                item.setData(Qt.UserRole, class_name)
-                self.class_list.addItem(item)
 
     def on_class_selected(self, item):
         """Handle class selection"""
@@ -168,30 +155,19 @@ class ImportClassDialog(QDialog):
             # Enable import button
             self.import_btn.setEnabled(True)
 
-    def get_import_data(self):
-        """Get the data needed for import"""
-        if not self.parser or not self.selected_class:
-            return None
-
-        class_data = self.parser.get_class_data(self.selected_class)
-        student_count = len(class_data["students"])
-        rows, cols = self.parser.calculate_optimal_grid_size(student_count)
-
-        return {
-            'class_name': self.selected_class,
-            'class_data': class_data,
-            'rows': rows,
-            'cols': cols
-        }
-
     def import_all_classes(self):
         """Handle importing all classes"""
         self.import_mode = 'all'
         self.accept()
 
     def populate_class_list(self):
-        """Populate the class list with found classes"""
+        """Populate the class list with found classes. None of them is selected yet."""
         self.class_list.clear()
+        self.selected_class = None
+        self.import_btn.setEnabled(False)
+        self.preview_label.setText("Select a class to see preview")
+        self.rows_label.setText("Rows: -")
+        self.cols_label.setText("Cols: -")
 
         if self.parser:
             for class_name in self.parser.get_class_names():

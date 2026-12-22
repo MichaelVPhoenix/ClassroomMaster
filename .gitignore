@@ -1,0 +1,20 @@
+# Real student data and copies of it: never commit
+/*classes*
+/dist*
+/*TEST DATA*
+/*Set List*
+/*Tutor List*
+*.pdf
+*.log
+
+# Builds and caches
+/build/
+*.exe
+__pycache__/
+.pytest_cache/
+.venv/
+
+# Local editor and Claude Code state
+/.idea/
+/.claude/settings.local.json
+/.claude/state/

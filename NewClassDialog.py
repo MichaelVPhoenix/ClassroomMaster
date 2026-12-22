@@ -2,6 +2,8 @@ from PyQt5.QtWidgets import (QVBoxLayout, QHBoxLayout, QLabel,
                              QLineEdit, QSpinBox, QDialog,
                              QDialogButtonBox, QMessageBox, QGroupBox)
 
+import class_storage
+
 
 class NewClassDialog(QDialog):
     def __init__(self, parent=None):
@@ -25,13 +27,13 @@ class NewClassDialog(QDialog):
         grid_layout = QHBoxLayout(grid_group)
 
         grid_layout.addWidget(QLabel("Rows:"))
-        self.rows_spinbox.setRange(1, 20)
-        self.rows_spinbox.setValue(5)
+        self.rows_spinbox.setRange(class_storage.MIN_GRID_SIZE, class_storage.MAX_GRID_SIZE)
+        self.rows_spinbox.setValue(class_storage.DEFAULT_ROWS)
         grid_layout.addWidget(self.rows_spinbox)
 
         grid_layout.addWidget(QLabel("Columns:"))
-        self.cols_spinbox.setRange(1, 20)
-        self.cols_spinbox.setValue(6)
+        self.cols_spinbox.setRange(class_storage.MIN_GRID_SIZE, class_storage.MAX_GRID_SIZE)
+        self.cols_spinbox.setValue(class_storage.DEFAULT_COLS)
         grid_layout.addWidget(self.cols_spinbox)
 
         layout.addWidget(grid_group)
@@ -49,34 +51,8 @@ class NewClassDialog(QDialog):
         }
 
     def accept(self):
-        class_name = self.name_edit.text().strip()
-
-        if not class_name:
-            QMessageBox.warning(self, "Warning", "Please enter a class name.")
+        problem = class_storage.name_problem(self.name_edit.text().strip())
+        if problem:
+            QMessageBox.warning(self, "Invalid Class Name", problem)
             return
-
-        # Check for invalid characters (same as Windows file naming restrictions)
-        invalid_chars = ['/', '\\', ':', '*', '?', '"', '<', '>', '|']
-        found_invalid = [char for char in invalid_chars if char in class_name]
-
-        if found_invalid:
-            invalid_str = ', '.join(f"'{char}'" for char in found_invalid)
-            QMessageBox.warning(
-                self, "Invalid Class Name",
-                f"A class name can't contain any of the following characters:\n\n"
-                f"/ \\ : * ? \" < > |\n\n"
-                f"Found invalid character(s): {invalid_str}\n\n"
-                f"Please choose a different name."
-            )
-            return
-
-        # Check if name starts or ends with spaces or dots (Windows restriction)
-        if class_name.startswith(' ') or class_name.endswith(' ') or class_name.endswith('.'):
-            QMessageBox.warning(
-                self, "Invalid Class Name",
-                "A class name cannot start or end with a space, or end with a period.\n\n"
-                "Please choose a different name."
-            )
-            return
-
         super().accept()

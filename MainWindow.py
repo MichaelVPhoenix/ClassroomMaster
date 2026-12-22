@@ -1,12 +1,10 @@
-import csv
-import json
+import contextlib
 import logging
-import os
-import datetime
 
 from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout,
-                             QTabWidget, QDialog, QMessageBox, QAction)
+                             QTabWidget, QDialog, QInputDialog, QMessageBox, QAction)
 
+import class_storage
 from ClassTab import ClassTab
 from HelpDialog import HelpDialog
 from ImportClassDialog import ImportClassDialog
@@ -24,10 +22,10 @@ class MainWindow(QMainWindow):
         self.tab_widget = QTabWidget()
         self.welcome_tab = WelcomeTab(self)
 
-        os.makedirs("classes", exist_ok=True)
+        class_storage.classes_folder().mkdir(parents=True, exist_ok=True)
+        class_storage.remove_deleted()
 
         self.setup_ui()
-        self.load_existing_classes()
         logging.info("MainWindow created successfully")
 
     def setup_ui(self):
@@ -99,217 +97,191 @@ class MainWindow(QMainWindow):
         about_action.triggered.connect(self.show_about)
         help_menu.addAction(about_action)
 
+    # --- open tabs ---
+
+    def class_tabs(self):
+        """The tabs of all open classes, so without the Home tab."""
+        tabs = [self.tab_widget.widget(i) for i in range(self.tab_widget.count())]
+        return [tab for tab in tabs if isinstance(tab, ClassTab)]
+
+    def find_tab(self, folder):
+        """The tab of the class in this folder, or None. Tab titles do not help: classes can have the same name."""
+        return next((tab for tab in self.class_tabs() if tab.folder == folder), None)
+
+    def remove_tab(self, class_tab):
+        """Take a tab away without saving it."""
+        for box in (class_tab.rows_spinbox, class_tab.cols_spinbox):
+            box.blockSignals(True)  # when hidden, it would still apply a number that was not finished, and save
+        self.tab_widget.removeTab(self.tab_widget.indexOf(class_tab))
+        class_tab.deleteLater()
+
+    # --- creating, opening, closing, deleting ---
+
     def new_class(self):
         try:
             dialog = NewClassDialog(self)
             if dialog.exec_() == QDialog.Accepted:
                 class_info = dialog.get_class_info()
                 class_name = class_info['name']
-
-                existing_classes = [self.tab_widget.tabText(i) for i in range(self.tab_widget.count())]
-                if class_name in existing_classes:
-                    QMessageBox.warning(self, "Warning", f"Class '{class_name}' is already open.")
-                    return
-
-                try:
-                    class_tab = ClassTab(class_name)
-                    class_tab.rows = class_info['rows']
-                    class_tab.cols = class_info['cols']
-
-                    if hasattr(class_tab, 'rows_spinbox') and hasattr(class_tab, 'cols_spinbox'):
-                        class_tab.rows_spinbox.setValue(class_info['rows'])
-                        class_tab.cols_spinbox.setValue(class_info['cols'])
-                        class_tab.create_grid()
-
-                    tab_index = self.tab_widget.addTab(class_tab, class_name)
-                    self.tab_widget.setCurrentIndex(tab_index)
-
-                    self.statusBar().showMessage(f"Created new class: {class_name}")
-                    self.welcome_tab.refresh_recent_classes()
-
-                except Exception as e:
-                    QMessageBox.critical(self, "Error", f"Failed to create class tab: {str(e)}")
-                    logging.info(f"Class creation error: {e}")
+                folder = class_storage.create(
+                    class_storage.ClassData(class_name, class_info['rows'], class_info['cols']))
+                self.open_class(folder)
+                self.statusBar().showMessage(f"Created new class: {class_name}")
 
         except Exception as e:
+            logging.error("Creating a class failed", exc_info=True)
             QMessageBox.critical(self, "Error", f"Failed to create new class: {str(e)}")
-            logging.info(f"New class dialog error: {e}")
+
+    def choose_class(self, title, question):
+        """Let the user pick a saved class. Returns (text shown for it, folder), or None."""
+        classes = class_storage.saved_classes_by_label()
+        if not classes:
+            QMessageBox.information(self, "Info", "No classes found.")
+            return None
+        label, ok = QInputDialog.getItem(self, title, question, list(classes), 0, False)
+        return (label, classes[label]) if ok and label in classes else None
 
     def open_class_dialog(self):
-        classes_dir = "classes"
-        if not os.path.exists(classes_dir):
-            QMessageBox.information(self, "Info", "No classes found.")
-            return
+        choice = self.choose_class("Open Class", "Select a class to open:")
+        if choice:
+            self.open_class(choice[1])
 
-        existing_classes = []
+    def open_class(self, folder):
+        """Show the class saved in this folder. If it is already open, go to its tab."""
+        folder = class_storage.classes_folder() / folder  # the name of the folder is enough
+        class_tab = self.find_tab(folder)
+        if class_tab is None:
+            try:
+                class_tab = ClassTab(folder)
+            except Exception as e:
+                logging.error(f"Opening {folder} failed", exc_info=True)
+                QMessageBox.critical(
+                    self, "Class Not Opened",
+                    f"The class in the folder '{folder.name}' cannot be opened. Its files were not changed.\n\n{e}"
+                )
+                return
+            if not self.confirm_ignored_seats(class_tab):
+                class_tab.deleteLater()
+                return
+            self.tab_widget.addTab(class_tab, class_tab.tab_title())
 
-        if not existing_classes:
-            for item in os.listdir(classes_dir):
-                class_path = os.path.join(classes_dir, item)
-                if os.path.isdir(class_path) and item != "__pycache__":
-                    display_name = item
-                    settings_file = os.path.join(class_path, "settings.json")
-                    if os.path.exists(settings_file):
-                        try:
-                            with open(settings_file, 'r', encoding='utf-8') as f:
-                                settings = json.load(f)
-                                if 'class_name' in settings:
-                                    display_name = settings['class_name']
-                        except:
-                            pass
-                    existing_classes.append((display_name, item))
+        self.tab_widget.setCurrentWidget(class_tab)
+        self.statusBar().showMessage(f"Opened class: {class_tab.class_name}")
+        self.welcome_tab.refresh_recent_classes()
 
-        if not existing_classes:
-            QMessageBox.information(self, "Info", "No classes found.")
-            return
-
-        class_names = [name for name, folder in existing_classes]
-        from PyQt5.QtWidgets import QInputDialog
-        selected_name, ok = QInputDialog.getItem(
-            self, "Open Class", "Select a class to open:",
-            class_names, 0, False
+    def confirm_ignored_seats(self, class_tab):
+        """If a class was loaded without some of its seats: may it be shown like that?"""
+        seats = class_tab.ignored_seats
+        if not seats:
+            return True
+        shown = "\n".join(f"• {seat}" for seat in seats[:10])
+        more = f"\n... and {len(seats) - 10} more" if len(seats) > 10 else ""
+        reply = QMessageBox.question(
+            self, "Seats Without a Student",
+            f"Some entries in the seating plan of class '{class_tab.class_name}' fit no student or no free seat:\n\n"
+            f"{shown}{more}\n\nThis happens if a student was deleted in students.csv, or if Excel changed the "
+            "student IDs.\n\nLoad the class without these entries? They are then removed from the file at the next "
+            "save. If you choose No, the files stay as they are.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
         )
+        return reply == QMessageBox.Yes
 
-        if ok and selected_name:
-            folder_name = selected_name
-            for name, folder in existing_classes:
-                if name == selected_name:
-                    folder_name = folder
-                    break
-
-            self.open_class(selected_name, folder_name)
-
-    def open_class(self, class_name, folder_name=None):
-        if folder_name is None:
-            folder_name = class_name
-
-        existing_classes = [self.tab_widget.tabText(i) for i in range(self.tab_widget.count())]
-        if class_name in existing_classes:
-            for i in range(self.tab_widget.count()):
-                if self.tab_widget.tabText(i) == class_name:
-                    self.tab_widget.setCurrentIndex(i)
-                    break
+    def reload_class(self, class_tab):
+        """Open the class of this tab again, because another program changed its files."""
+        index = self.tab_widget.indexOf(class_tab)
+        if index < 0:  # closed meanwhile
             return
-
         try:
-            # Create ClassTab with the folder_name, which will be used to find the correct folder
-            class_tab = ClassTab(folder_name)
-
-            # If the class has a different display name in settings, use that
-            display_name = class_tab.class_name if hasattr(class_tab, 'class_name') else class_name
-
-            tab_index = self.tab_widget.addTab(class_tab, display_name)
-            self.tab_widget.setCurrentIndex(tab_index)
-            self.statusBar().showMessage(f"Opened class: {display_name}")
-
-            # Refresh the welcome tab
-            self.welcome_tab.refresh_recent_classes()
-
+            new_tab = ClassTab(class_tab.folder)
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Failed to open class '{class_name}': {str(e)}")
+            logging.error(f"Loading {class_tab.folder} again failed", exc_info=True)
+            QMessageBox.critical(self, "Error", f"The changed files of class '{class_tab.class_name}' "
+                                                f"cannot be loaded:\n\n{e}")
+            return
+        if not self.confirm_ignored_seats(new_tab):
+            new_tab.deleteLater()  # the old tab stays, and its next save notices the changed files again
+            return
+        is_current = self.tab_widget.currentWidget() is class_tab
+        self.remove_tab(class_tab)
+        self.tab_widget.insertTab(index, new_tab, new_tab.tab_title())
+        if is_current:
+            self.tab_widget.setCurrentWidget(new_tab)
+        self.statusBar().showMessage(f"Loaded again, because another program changed its files: {new_tab.class_name}")
+        self.welcome_tab.refresh_recent_classes()
 
     def close_class_tab(self, index):
-        # Don't allow closing the home tab
-        if index == 0:
+        class_tab = self.tab_widget.widget(index)
+        if not isinstance(class_tab, ClassTab):  # the Home tab stays open
+            return
+        for box in (class_tab.rows_spinbox, class_tab.cols_spinbox):
+            box.interpretText()  # a new grid size typed without Enter counts too
+        saved = class_tab.save_class_data()
+        if not saved and not class_tab.files_kept and not self.confirm_unsaved([class_tab]):
             return
 
-        class_name = self.tab_widget.tabText(index)
-
-        class_tab = self.tab_widget.widget(index)
-        if class_tab and hasattr(class_tab, 'save_class_data'):  # Add this check
-            class_tab.save_class_data()
-
-        self.tab_widget.removeTab(index)
-        self.statusBar().showMessage(f"Closed class: {class_name}")
-
-        # Refresh the welcome tab to update recent classes
+        self.remove_tab(class_tab)
+        self.statusBar().showMessage(f"Closed class: {class_tab.class_name}")
         self.welcome_tab.refresh_recent_classes()
 
     def delete_class_dialog(self):
-        classes_dir = "classes"
-        if not os.path.exists(classes_dir):
-            QMessageBox.information(self, "Info", "No classes found to delete.")
-            return
+        choice = self.choose_class("Delete Class", "Select a class to delete:")
+        if choice:
+            self.delete_class(*choice)
 
-        existing_classes = []
-
-        if not existing_classes:
-            for item in os.listdir(classes_dir):
-                class_path = os.path.join(classes_dir, item)
-                if os.path.isdir(class_path) and item != "__pycache__":
-                    display_name = item
-                    settings_file = os.path.join(class_path, "settings.json")
-                    if os.path.exists(settings_file):
-                        try:
-                            with open(settings_file, 'r', encoding='utf-8') as f:
-                                settings = json.load(f)
-                                if 'class_name' in settings:
-                                    display_name = settings['class_name']
-                        except:
-                            pass
-                    existing_classes.append((display_name, item))
-
-        if not existing_classes:
-            QMessageBox.information(self, "Info", "No classes found to delete.")
-            return
-
-        class_names = [name for name, folder in existing_classes]
-        from PyQt5.QtWidgets import QInputDialog
-        selected_name, ok = QInputDialog.getItem(
-            self, "Delete Class", "Select a class to delete:",
-            class_names, 0, False
+    def delete_class(self, label, folder):
+        """Ask, then delete a class with everything in its folder."""
+        reply = QMessageBox.question(
+            self, "Confirm Deletion",
+            f"Are you sure you want to permanently delete the class '{label}'?\n\nThis action cannot be undone.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
         )
+        if reply != QMessageBox.Yes:
+            return
 
-        if ok and selected_name:
-            reply = QMessageBox.question(
-                self, "Confirm Deletion",
-                f"Are you sure you want to permanently delete the class '{selected_name}'?\n\nThis action cannot be undone.",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No
-            )
+        try:
+            rest = class_storage.delete(folder) if folder.exists() else None
+            class_tab = self.find_tab(folder)
+            if class_tab:
+                self.remove_tab(class_tab)
+            self.statusBar().showMessage(f"Deleted class: {label}")
+            if rest:
+                QMessageBox.warning(self, "Files Left", f"Class '{label}' has been deleted, but some of its files could "
+                                                        "not be removed yet. The app tries again at its next start."
+                                                        f"\n\n{rest}")
+            else:
+                QMessageBox.information(self, "Success", f"Class '{label}' has been deleted.")
+        except Exception as e:
+            logging.error(f"Deleting {folder} failed", exc_info=True)
+            hint = " Is one of its files open in another program, for example Excel?" if isinstance(e, OSError) else ""
+            QMessageBox.critical(self, "Error", f"The class '{label}' could not be deleted.{hint}\n\n{e}")
+        self.welcome_tab.refresh_recent_classes()
 
-            if reply == QMessageBox.Yes:
-                try:
-                    folder_name = selected_name
-                    for name, folder in existing_classes:
-                        if name == selected_name:
-                            folder_name = folder
-                            break
+    # --- saving ---
 
-                    for i in range(self.tab_widget.count()):
-                        if self.tab_widget.tabText(i) == selected_name:
-                            self.tab_widget.removeTab(i)
-                            break
-
-                    class_folder = os.path.join(classes_dir, folder_name)
-                    if os.path.exists(class_folder):
-                        import shutil
-                        shutil.rmtree(class_folder)
-
-                    QMessageBox.information(self, "Success", f"Class '{selected_name}' has been deleted.")
-                    self.statusBar().showMessage(f"Deleted class: {selected_name}")
-                    self.welcome_tab.refresh_recent_classes()
-
-                except Exception as e:
-                    QMessageBox.critical(self, "Error", f"Failed to delete class: {str(e)}")
+    def save_open_classes(self):
+        """Save every open class. Returns the tabs for which that failed."""
+        return [class_tab for class_tab in self.class_tabs() if not class_tab.save_class_data()]
 
     def save_all_classes(self):
         """Save all currently open classes"""
-        saved_count = 0
-        for i in range(self.tab_widget.count()):
-            class_tab = self.tab_widget.widget(i)
-            if class_tab and hasattr(class_tab, 'save_class_data'):  # Add this check
-                class_tab.save_class_data()
-                saved_count += 1
-
+        failed = self.save_open_classes()
+        saved_count = sum(tab not in failed and not tab.files_kept for tab in self.class_tabs())
         self.statusBar().showMessage(f"Saved {saved_count} classes")
-        if saved_count > 0:
+        if saved_count and not failed:
             QMessageBox.information(self, "Success", f"Saved {saved_count} classes successfully.")
 
-    def load_existing_classes(self):
-        classes_dir = "classes"
-        if os.path.exists(classes_dir):
-            pass
+    def confirm_unsaved(self, class_tabs):
+        """After a failed save: may these tabs be closed anyway?"""
+        names = ", ".join(class_tab.class_name for class_tab in class_tabs)
+        reply = QMessageBox.question(
+            self, "Not Saved",
+            f"The latest changes could not be saved: {names}\n\nClose anyway and lose them?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
+        )
+        return reply == QMessageBox.Yes
 
     def show_about(self):
         QMessageBox.about(self, "About ClassroomMaster Desktop",
@@ -343,8 +315,14 @@ class MainWindow(QMainWindow):
  """)
 
     def closeEvent(self, event):
-        self.save_all_classes()
+        # With files_kept the user has just decided about that class, so do not ask again.
+        failed = [class_tab for class_tab in self.save_open_classes() if not class_tab.files_kept]
+        if failed and not self.confirm_unsaved(failed):
+            event.ignore()
+            return
         event.accept()
+
+    # --- importing ---
 
     def import_class_from_html(self):
         """Import class from HTML file"""
@@ -379,64 +357,20 @@ class MainWindow(QMainWindow):
         class_data = import_data['class_data']
         rows = import_data['rows']
         cols = import_data['cols']
+        self._imported_students(class_data)  # if there are none, stop before asking to replace a class
 
-        # Check if class already exists (use the updated logic from Issue 1)
-        existing_classes = [self.tab_widget.tabText(i) for i in range(self.tab_widget.count())]
+        if self._folder_to_replace(class_name):
+            reply = QMessageBox.question(
+                self, "Class Already Exists",
+                f"There is already a class named '{class_name}'.\n\n"
+                f"Do you want to replace it with the imported data?\n\n"
+                f"Warning: This will permanently delete its students, seating plan and aisles.",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No
+            )
+            if reply != QMessageBox.Yes:
+                return
 
-        # Also check saved classes on disk
-        classes_dir = "classes"
-        saved_classes = []
-        if os.path.exists(classes_dir):
-            for item in os.listdir(classes_dir):
-                class_path = os.path.join(classes_dir, item)
-                if os.path.isdir(class_path) and item != "__pycache__":
-                    settings_file = os.path.join(class_path, "settings.json")
-                    if os.path.exists(settings_file):
-                        try:
-                            with open(settings_file, 'r', encoding='utf-8') as f:
-                                settings = json.load(f)
-                                if 'class_name' in settings:
-                                    saved_classes.append(settings['class_name'])
-                                else:
-                                    saved_classes.append(item)
-                        except:
-                            saved_classes.append(item)
-
-        # Check if class exists
-        class_exists_in_tabs = class_name in existing_classes
-        class_exists_on_disk = class_name in saved_classes
-
-        if class_exists_in_tabs or class_exists_on_disk:
-            if class_exists_on_disk and not class_exists_in_tabs:
-                reply = QMessageBox.question(
-                    self, "Class Already Exists",
-                    f"Class '{class_name}' already exists on disk.\n\n"
-                    f"Do you want to replace the existing class data?\n\n"
-                    f"Warning: This will permanently delete the existing class data.",
-                    QMessageBox.Yes | QMessageBox.No,
-                    QMessageBox.No
-                )
-                if reply == QMessageBox.No:
-                    return
-            elif class_exists_in_tabs:
-                reply = QMessageBox.question(
-                    self, "Class Already Open",
-                    f"Class '{class_name}' is currently open.\n\n"
-                    f"Do you want to replace it with imported data?\n\n"
-                    f"Warning: This will close the current tab and replace all data.",
-                    QMessageBox.Yes | QMessageBox.No,
-                    QMessageBox.No
-                )
-                if reply == QMessageBox.No:
-                    return
-                else:
-                    # Close existing tab
-                    for i in range(self.tab_widget.count()):
-                        if self.tab_widget.tabText(i) == class_name:
-                            self.tab_widget.removeTab(i)
-                            break
-
-        # Create and import the class
         self._create_imported_class(class_name, class_data, rows, cols)
 
     def _import_all_classes(self, parser):
@@ -459,7 +393,7 @@ class MainWindow(QMainWindow):
             QMessageBox.No
         )
 
-        if reply == QMessageBox.No:
+        if reply != QMessageBox.Yes:
             return
 
         # Import each class
@@ -471,12 +405,6 @@ class MainWindow(QMainWindow):
                 class_data = parser.get_class_data(class_name)
                 student_count = len(class_data["students"])
                 rows, cols = parser.calculate_optimal_grid_size(student_count)
-
-                # Close existing tab if open
-                for i in range(self.tab_widget.count()):
-                    if self.tab_widget.tabText(i) == class_name:
-                        self.tab_widget.removeTab(i)
-                        break
 
                 # Create the class
                 self._create_imported_class(class_name, class_data, rows, cols, show_success=False)
@@ -496,35 +424,26 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "Import Complete", message)
 
         self.statusBar().showMessage(f"Imported {imported_count} classes")
-        self.welcome_tab.refresh_recent_classes()
 
     def _create_imported_class(self, class_name, class_data, rows, cols, show_success=True):
-        """Helper method to create an imported class"""
-        # Create new class tab
-        class_tab = ClassTab(class_name)
-        class_tab.rows = rows
-        class_tab.cols = cols
-
-        # Update spinboxes and create grid
-        if hasattr(class_tab, 'rows_spinbox') and hasattr(class_tab, 'cols_spinbox'):
-            class_tab.rows_spinbox.setValue(rows)
-            class_tab.cols_spinbox.setValue(cols)
-            class_tab.create_grid()
-
-        # Import students
-        class_tab.students.clear()  # <-- clear existing students so we don't append
-        self._import_students_from_data(class_tab, class_data)
-
-        # Add tab and switch to it
-        tab_index = self.tab_widget.addTab(class_tab, class_name)
-        self.tab_widget.setCurrentIndex(tab_index)
-
-        # Save the class
-        class_tab.save_class_data()
+        """Save an imported class and open it. Of a class that already has this name only the photo folder is kept."""
+        data = class_storage.ClassData(class_name, rows, cols, students=self._imported_students(class_data))
+        folder = self._folder_to_replace(class_name)
+        if folder:
+            with contextlib.suppress(class_storage.ClassFileError):  # a damaged class can be replaced too
+                data.photo_folder_path = class_storage.load(folder).photo_folder_path
+            old_tab = self.find_tab(folder)
+            # If this fails halfway, the old tab knows the new files and can still save the old class again.
+            class_storage.save(folder, data, old_tab.known_files if old_tab else None)
+            if old_tab:
+                self.remove_tab(old_tab)  # it still holds the old class
+        else:
+            folder = class_storage.create(data)
+        self.open_class(folder)
 
         if show_success:
             # Show success message
-            student_count = len(class_data['students'])
+            student_count = len(data.students)
             QMessageBox.information(
                 self, "Import Successful",
                 f"Successfully imported class '{class_name}' with {student_count} students.\n"
@@ -532,10 +451,17 @@ class MainWindow(QMainWindow):
             )
 
             self.statusBar().showMessage(f"Imported class: {class_name} ({student_count} students)")
-            self.welcome_tab.refresh_recent_classes()
 
-    def _import_students_from_data(self, class_tab, class_data):
-        """Import students from parsed class data"""
+    def _folder_to_replace(self, class_name):
+        """The folder of the saved class with this name, or None if there is no such class."""
+        folders = class_storage.folders_named(class_name)
+        if len(folders) > 1:
+            raise ValueError(f"{len(folders)} saved classes are named '{class_name}', so it is unclear which one to "
+                             "replace. Please rename or delete all but one of them first.")
+        return folders[0] if folders else None
+
+    def _imported_students(self, class_data):
+        """The students in parsed class data: {student_id: Student}. Raises an exception if there are none."""
 
         headers = class_data['headers']
         students_data = class_data['students']
@@ -544,10 +470,13 @@ class MainWindow(QMainWindow):
         id_idx = self._find_column_index(headers, ['School ID'])
         surname_idx = self._find_column_index(headers, ['Surname', 'Last Name', 'lastname'])
         firstname_idx = self._find_column_index(headers,
-                                                ['Forename (Firstname)', 'Forename', 'First Name', 'firstname'])
-        preferred_idx = self._find_column_index(headers, ['Preferred Name', 'preferred_name'])  # Add this line
+                                                ['Forename (Firstname)', 'Forename', 'First Name', 'firstname'],
+                                                taken=[surname_idx])
+        preferred_idx = self._find_column_index(headers, ['Preferred Name', 'preferred_name'],
+                                                taken=[surname_idx, firstname_idx])
         photo_idx = self._find_column_index(headers, ['Photo Path', 'photo_path'])
 
+        students = {}
         for student_row in students_data:
             # Extract student information
             id = student_row[id_idx] if 0 <= id_idx < len(student_row) else ""
@@ -576,18 +505,25 @@ class MainWindow(QMainWindow):
                 photo_path=photo_path
             )
 
-            # Add to class
-            class_tab.students[student.student_id] = student
+            students[student.student_id] = student
+        if not students:
+            logging.warning(f"No students to import, columns: {headers}")
+            raise ValueError("No student names were found. The app needs a column such as 'Surname' or 'Forename'. "
+                             "Nothing was changed.")
+        return students
 
-        # Update the student list
-        class_tab.update_student_list()
+    def _find_column_index(self, headers, possible_names, taken=()):
+        """Find the index of a column by trying multiple possible names. The best match wins, -1 means none.
 
-    def _find_column_index(self, headers, possible_names):
-        """Find the index of a column by trying multiple possible names"""
-        for i, header in enumerate(headers):
-            header_clean = header.strip().lower()
-            for name in possible_names:
-                if name.lower() in header_clean or header_clean in name.lower():
+        taken: columns that already have another meaning. A column "Name" is similar to several names.
+        """
+        headers = [header.strip().lower() for header in headers]
+        names = [name.lower() for name in possible_names]
+        for matches in (lambda header, name: header == name,
+                        lambda header, name: name in header,
+                        lambda header, name: header in name):
+            for i, header in enumerate(headers):
+                if header and i not in taken and any(matches(header, name) for name in names):
                     return i
         return -1  # Not found
 

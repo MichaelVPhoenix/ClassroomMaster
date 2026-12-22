@@ -1,0 +1,184 @@
+"""Shared fixtures. Every test runs in its own empty folder with made-up students.
+
+The app saves in the folder named by CLASSROOMMASTER_DATA. Without it, that is the
+project folder with the real classes, so it is set here before any app code runs.
+Message boxes and pickers are replaced, because a real one would wait for a click forever.
+"""
+import csv
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+if os.path.isdir("C:/Windows/Fonts"):  # the offscreen platform has no fonts of its own
+    os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
+
+# Outside a test nothing can be saved: this is a file, so there can be no classes folder in it.
+os.environ["CLASSROOMMASTER_DATA"] = __file__
+
+import pytest
+from PyQt5.QtCore import QEvent, QTimer
+from PyQt5.QtGui import QFont
+from PyQt5.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
+
+import class_storage
+
+PROJECT = Path(__file__).resolve().parent.parent
+_app = QApplication.instance() or QApplication([])
+_app.setFont(QFont("Tahoma"))  # as wide as the real font; the offscreen platform takes a very narrow one
+
+
+def known_issue(number):
+    """Mark a test that describes correct behaviour the app does not have yet.
+
+    strict: when the bug is fixed the test starts passing and pytest reports a
+    failure, as a reminder to delete the marker and update docs/KNOWN_ISSUES.md.
+    """
+    return pytest.mark.xfail(strict=True, raises=AssertionError,
+                             reason=f"{number}, see docs/KNOWN_ISSUES.md")
+
+
+def make_class(name, students=6, rows=2, cols=4, seated=True, prefix="s", folder=None, **settings):
+    """Write a class folder to ./classes and return its path."""
+    path = Path("classes") / (folder or name)
+    path.mkdir(parents=True, exist_ok=True)
+    data = {"class_name": name, "rows": rows, "cols": cols, "photo_folder_path": "", **settings}
+    (path / "settings.json").write_text(json.dumps(data), encoding="utf-8")
+    with open(path / "students.csv", "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["student_id", "name", "surname", "preferred_name", "photo_path"])
+        for i in range(students):
+            writer.writerow([f"{prefix}{i}", f"Name{i}", f"Surname{i}", "", ""])
+    with open(path / "seating_arrangement.csv", "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["row", "col", "student_id"])
+        if seated:
+            for i in range(students):
+                writer.writerow([i // cols, i % cols, f"{prefix}{i}"])
+    return path
+
+
+def reopen(folder="A"):
+    """Read a saved class again and return its ClassTab."""
+    from ClassTab import ClassTab
+    return ClassTab(class_storage.classes_folder() / folder)
+
+
+def read_rows(folder, filename):
+    """Data rows (without the header) of a saved CSV file."""
+    with open(Path("classes") / folder / filename, newline="", encoding="utf-8") as f:
+        return list(csv.reader(f))[1:]
+
+
+def seats_on_disk(folder):
+    return {(int(r), int(c)): sid for r, c, sid in read_rows(folder, "seating_arrangement.csv")}
+
+
+def seats_on_screen(tab):
+    return {pos: seat.student.student_id for pos, seat in tab.seat_widgets.items() if seat.student}
+
+
+class Dialogs:
+    """Records message boxes and supplies the answers to questions and pickers."""
+
+    def __init__(self):
+        self.shown = []            # (kind, title, text)
+        self.answer = QMessageBox.Yes
+        self.text = ("", False)
+        self.item = ("", False)
+        self.open_file = ""
+        self.save_file = ""
+        self.folder = ""
+
+    def kinds(self):
+        return [kind for kind, _, _ in self.shown]
+
+
+@pytest.fixture(autouse=True)
+def dialogs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLASSROOMMASTER_DATA", str(tmp_path))
+    assert class_storage.classes_folder() == tmp_path / "classes", "the tests would change the real classes"
+    d = Dialogs()
+
+    def box(kind):
+        def show(parent, title, text, *args, **kwargs):
+            d.shown.append((kind, title, text))
+            return d.answer if kind == "question" else QMessageBox.Ok
+        return staticmethod(show)
+
+    for kind in ("information", "warning", "critical", "question", "about"):
+        monkeypatch.setattr(QMessageBox, kind, box(kind))
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: d.text))
+    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(lambda *a, **k: d.item))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (d.open_file, "")))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (d.save_file, "")))
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: d.folder))
+    return d
+
+
+@pytest.fixture(autouse=True)
+def no_hidden_errors(monkeypatch):
+    """Fail the test when code called by Qt raises. In the real app that aborts the process."""
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda kind, value, tb: errors.append(value))
+    yield errors
+    assert not errors, f"exception inside a Qt callback: {errors!r}"
+
+
+@pytest.fixture
+def window():
+    from MainWindow import MainWindow
+    w = MainWindow()
+    yield w
+    w.deleteLater()
+    _app.sendPostedEvents(None, QEvent.DeferredDelete)  # processEvents() would leave it for later
+
+
+@pytest.fixture
+def open_tab(window):
+    """Create a class on disk, open it, and return its ClassTab."""
+    def _open(name="A", **kwargs):
+        make_class(name, **kwargs)
+        window.open_class(name)
+        return window.tab_widget.currentWidget()
+    return _open
+
+
+def in_dialog(action):
+    """Run action(dialog) inside the next modal dialog, then close it."""
+    def run():
+        dialog = QApplication.activeModalWidget()
+        try:
+            action(dialog)
+        finally:
+            dialog.reject()
+    QTimer.singleShot(0, run)
+
+
+def survives(code):
+    """Run code in a separate process, for bugs that crash Python itself.
+
+    The code must print READY just before the risky step. A problem before that
+    point is a broken test, not the known bug, so it raises RuntimeError.
+    """
+    preamble = (
+        "import sys, os\n"
+        f"sys.path[:0] = [{str(PROJECT)!r}, {str(PROJECT / 'tests')!r}]\n"
+        "from conftest import *\n"
+        "os.environ['CLASSROOMMASTER_DATA'] = os.getcwd()\n"
+        "assert class_storage.classes_folder() == Path.cwd() / 'classes'\n"
+        "from PyQt5.QtWidgets import QMessageBox\n"
+        "for k in ('information', 'warning', 'critical', 'question'):\n"
+        "    setattr(QMessageBox, k, staticmethod(lambda *a, **kw: QMessageBox.Yes))\n"
+        "from MainWindow import MainWindow\n"
+        "ready = lambda: print('READY', flush=True)\n"
+    )
+    ending = "\nprint('SURVIVED', flush=True)\nos._exit(0)\n"
+    result = subprocess.run([sys.executable, "-B", "-c", preamble + code + ending],
+                            capture_output=True, text=True, timeout=60)
+    if "READY" not in result.stdout:
+        raise RuntimeError(f"test setup failed:\n{result.stderr}")
+    return "SURVIVED" in result.stdout

@@ -1,14 +1,11 @@
-import csv
-import json
-import os
-from pathlib import Path
-
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QPushButton, QMessageBox, QScrollArea
+    QLabel, QPushButton, QScrollArea
 )
+
+import class_storage
 
 
 class WelcomeTab(QWidget):
@@ -208,7 +205,7 @@ class WelcomeTab(QWidget):
 
         return widget
 
-    def _create_class_widget(self, class_name: str, folder_name: str) -> QWidget:
+    def _create_class_widget(self, class_name, folder) -> QWidget:
         """Create a clickable widget for a recent class with delete option."""
         widget = QWidget()
         widget.setStyleSheet("""
@@ -237,11 +234,9 @@ class WelcomeTab(QWidget):
 
         # Student count
         try:
-            students_file = Path("classes") / folder_name / "students.csv"
-            count = 0
-            if students_file.exists():
-                with open(students_file, newline='', encoding='utf-8') as f:
-                    count = sum(1 for _ in csv.DictReader(f))
+            if not (folder / "students.csv").exists():
+                raise FileNotFoundError  # load_students() takes that for a new class without students
+            count = len(class_storage.load_students(folder))
             count_label = QLabel(f"{count} students")
             count_label.setStyleSheet("color: #6c757d; font-size: 9px;")
             layout.addWidget(count_label)
@@ -263,90 +258,34 @@ class WelcomeTab(QWidget):
             QPushButton:pressed { background-color: #ff2f3a; }
         """)
         del_btn.setToolTip(f"Delete class '{class_name}'")
-        del_btn.clicked.connect(lambda: self._delete_class(class_name, folder_name))
+        del_btn.clicked.connect(lambda: self.main_window.delete_class(class_name, folder))
         layout.addWidget(del_btn)
 
         # Make entire widget clickable (except delete button)
         def mousePressEvent(event):
             if not del_btn.geometry().contains(event.pos()):
-                self.main_window.open_class(class_name, folder_name)
+                self.main_window.open_class(folder)
 
         widget.mousePressEvent = mousePressEvent
         widget.setCursor(Qt.PointingHandCursor)
 
         return widget
 
-    def _delete_class(self, class_name: str, folder_name: str):
-        """Prompt and delete a class folder and its tab."""
-        reply = QMessageBox.question(
-            self, "Confirm Deletion",
-            f"Permanently delete the class '{class_name}'?\n\n"
-            "This cannot be undone.",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No
-        )
-        if reply != QMessageBox.Yes:
-            return
-
-        try:
-            # Close if open
-            for i in range(self.main_window.tab_widget.count()):
-                if self.main_window.tab_widget.tabText(i) == class_name:
-                    self.main_window.tab_widget.removeTab(i)
-                    break
-
-            # Delete folder
-            class_path = Path("classes") / folder_name
-            if class_path.exists():
-                import shutil
-                shutil.rmtree(class_path)
-
-            # Refresh UI
-            self.refresh_recent_classes() # Ensure list is updated
-
-            QMessageBox.information(self, "Success", f"Class '{class_name}' deleted.")
-            if hasattr(self.main_window, 'statusBar'):
-                self.main_window.statusBar().showMessage(f"Deleted: {class_name}")
-
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"Failed to delete class: {str(e)}")
-
     def refresh_recent_classes(self):
-        """Refresh the list of recent classes from the 'classes/' directory."""
+        """Refresh the list of classes from the 'classes/' directory, sorted by name."""
         # Clear existing
         while self.recent_classes_layout.count():
-            child = self.recent_classes_layout.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
+            child = self.recent_classes_layout.takeAt(0).widget()
+            if child:
+                child.hide()
+                child.deleteLater()
 
-        classes_dir = Path("classes")
-        class_list = []
-
-        if classes_dir.exists():
-            for item in classes_dir.iterdir():
-                if item.is_dir() and item.name != "__pycache__":
-                    # Read display name from settings.json if available
-                    settings_file = item / "settings.json"
-                    display_name = item.name
-                    if settings_file.exists():
-                        try:
-                            with open(settings_file, encoding='utf-8') as f:
-                                settings = json.load(f)
-                                display_name = settings.get('class_name', display_name)
-                        except Exception:
-                            pass
-                    class_list.append((display_name, item.name))
-
-        # Sort by name or keep as is
-        class_list.sort(key=lambda x: x[0].lower())
-
-        # Show up to 6 classes
-        for name, folder in class_list[:6]:
-            widget = self._create_class_widget(name, folder)
-            self.recent_classes_layout.addWidget(widget)
+        classes = class_storage.saved_classes_by_label()
+        for label, folder in classes.items():
+            self.recent_classes_layout.addWidget(self._create_class_widget(label, folder))
 
         # No classes
-        if not class_list:
+        if not classes:
             empty_label = QLabel("No classes found. Create your first class!")
             empty_label.setStyleSheet("color: #95a5a6; font-style: italic; padding: 20px;")
             empty_label.setAlignment(Qt.AlignCenter)

@@ -68,7 +68,7 @@ class HelpDialog(QDialog):
                 <li><strong>Click "Create New Class"</strong> on the Home tab or use File &gt; New Class</li>
                 <li><strong>Enter a class name</strong> (avoid special characters like / \\ : * ? " &lt; &gt; |)</li>
                 <li><strong>Set initial grid size</strong> - choose rows and columns for your classroom layout
-                    <ul><li>You can change this later if needed</li>
+                    <ul><li>You can change this later if needed. The app asks before anyone loses a seat</li>
                     <li>Consider your actual classroom layout when choosing dimensions</li></ul>
                 </li>
                 <li><strong>Click OK</strong> - your new class tab will open automatically</li>
@@ -103,11 +103,13 @@ class HelpDialog(QDialog):
                 <li><strong>Click "Browse Folder"</strong> in the Photo Settings section</li>
                 <li><strong>Select the folder</strong> containing your student photos</li>
                 <li><strong>Click "Auto-assign Photos"</strong></li>
-                <li>The system will try to match photos to students based on their names</li>
+                <li>The system will try to match photos to students based on their school ID or name</li>
+                <li>Students without a matching photo keep the photo they have</li>
             </ol>
 
             <p><strong>Photo naming conventions that work:</strong></p>
             <ul>
+                <li><code>SchoolID.jpg</code></li>
                 <li><code>FirstName_LastName.jpg</code></li>
                 <li><code>LastName_FirstName.jpg</code></li>
                 <li><code>"First Name Last Name.jpg"</code></li>
@@ -117,20 +119,28 @@ class HelpDialog(QDialog):
             <h2>Arranging Students in Seats</h2>
             <h3>Manual Assignment</h3>
             <ol>
-                <li><strong>Drag and drop:</strong> Click and drag a student from the left list to any seat</li>
+                <li><strong>Drag and drop:</strong> Drag a student from the list, or from another seat, to any seat</li>
                 <li><strong>Click to move:</strong>
                     <ul>
-                        <li>Click on a seated student to select them</li>
-                        <li>Click on another seat to move them there</li>
-                        <li>Students will swap positions if the target seat is occupied</li>
+                        <li>Click on a student in the list or on a seat to select them</li>
+                        <li>Click on a seat to move them there</li>
                     </ul>
                 </li>
+                <li><strong>If the seat is taken:</strong> two seated students swap places. A student who had no seat takes the place, and the other one stays in the class without a seat</li>
+                <li><strong>Empty a seat:</strong> Right-click it and choose "Remove from Seating Plan". The student stays in the class</li>
             </ol>
 
             <h3>Random Assignment</h3>
             <ol>
-                <li><strong>Click "Random Arrangement"</strong> to automatically shuffle all students</li>
+                <li><strong>Click "Random Arrangement"</strong> to automatically shuffle all students. If someone is already seated, the app asks first</li>
                 <li>This works best when you have fewer students than available seats</li>
+            </ol>
+
+            <h3>Aisles</h3>
+            <ol>
+                <li><strong>Click "Aisle Settings"</strong> to leave gaps between the seats</li>
+                <li><strong>Enter the columns or rows</strong> after which there is an aisle. <code>2, 4</code> means one after the second and one after the fourth</li>
+                <li><strong>Click "Apply"</strong> - the aisles also appear in the PDF. Clear a field to remove its aisles</li>
             </ol>
 
             <h2>Opening Existing Classes</h2>
@@ -155,6 +165,7 @@ class HelpDialog(QDialog):
                 <li><strong>Choose which class to import</strong> from the list that appears</li>
                 <li><strong>Review the preview</strong> showing student count and suggested grid size</li>
                 <li><strong>Click "Import Class"</strong> to create the new class with student data</li>
+                <li>If there is already a class with this name, the app asks before it replaces the students, seating plan and aisles</li>
             </ol>
 
             <div class="tip">
@@ -184,7 +195,7 @@ class HelpDialog(QDialog):
                 <strong>Saving Your Work:</strong><br>
                 • All changes are saved automatically<br>
                 • Use File &gt; Save All Classes to manually save everything<br>
-                • Class data is stored in the "classes" folder in your application directory
+                • Class data is stored in the "classes" folder next to the program. Copy this folder to make a backup
             </div>
 
             <h2>Exporting Seating Plans</h2>
@@ -195,7 +206,7 @@ class HelpDialog(QDialog):
                     <ul>
                         <li>Class name as title</li>
                         <li>Student photos (if available)</li>
-                        <li>Student names (using preferred names when available)</li>
+                        <li>Student names, with the preferred name in brackets</li>
                         <li>Seat numbers for empty seats</li>
                     </ul>
                 </li>
@@ -205,7 +216,7 @@ class HelpDialog(QDialog):
             <div class="tip">
                 <strong>When adding students:</strong><br>
                 • Fill in preferred names if students go by nicknames<br>
-                • Preferred names will appear on seating plans instead of first names<br>
+                • Preferred names appear in brackets after the full name<br>
                 • Both first names and preferred names are saved for record-keeping
             </div>
 

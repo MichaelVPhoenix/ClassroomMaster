@@ -1,4 +1,4 @@
-from datetime import datetime
+import uuid
 
 
 class Student:
@@ -7,7 +7,7 @@ class Student:
         self.surname = surname
         self.preferred_name = preferred_name
         self.photo_path = photo_path
-        self.student_id = student_id or f"{name}_{surname}_{datetime.now().timestamp()}"
+        self.student_id = student_id or f"{name}_{surname}_{uuid.uuid4().hex[:8]}"
 
     def get_full_name(self):
         return f"{self.name} {self.surname}" + (f" ({self.preferred_name})" if self.preferred_name.strip() else "")

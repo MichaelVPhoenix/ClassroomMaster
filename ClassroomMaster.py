@@ -2,6 +2,7 @@ import logging
 import sys
 import os
 
+import class_storage
 from MainWindow import MainWindow
 
 # Add this with the other imports at the top
@@ -12,13 +13,15 @@ except ImportError:
     HTML_IMPORT_AVAILABLE = False
 
 # Setup logging to file instead of console
-log_file = os.path.join(os.getcwd(), "classroommaster.log")
+log_file = class_storage.data_folder() / "classroommaster.log"
+try:
+    log_handler = logging.FileHandler(log_file, mode='w', encoding='utf-8')  # 'w' mode overwrites the file each time
+except OSError:
+    log_handler = logging.NullHandler()  # main() tells the user if this folder cannot be used
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler(log_file, mode='w', encoding='utf-8'),  # 'w' mode overwrites the file each time
-    ],
+    handlers=[log_handler],
     force=True
 )
 
@@ -50,6 +53,7 @@ sys.stderr = LogRedirect(logging.getLogger(), logging.ERROR)
 logging.info("=== ClassroomMaster Starting ===")
 logging.info(f"Python version: {sys.version}")
 logging.info(f"Current working directory: {os.getcwd()}")
+logging.info(f"Data folder: {class_storage.data_folder()}")
 
 # Check if PyQt5 is installed
 try:
@@ -102,6 +106,10 @@ def main():
         logging.info(f"CRITICAL ERROR: {e}")
         import traceback
         traceback.print_exc()
+        message = str(e)
+        if isinstance(e, OSError):
+            message += f"\n\nThe program must be allowed to write in its folder:\n{class_storage.data_folder()}"
+        QMessageBox.critical(None, "ClassroomMaster cannot start", message)
 
 
 if __name__ == '__main__':

@@ -1,179 +1,164 @@
-import os
-import logging
+from PyQt5.QtWidgets import QApplication, QLabel, QFrame, QMenu
+from PyQt5.QtCore import Qt, QMimeData, QRect, pyqtSignal
+from PyQt5.QtGui import QDrag, QFont, QPainter, QPixmap
 
-from PyQt5.QtWidgets import (
-                             QLabel, QFrame, QMenu, QAction)
-from PyQt5.QtCore import Qt, pyqtSignal, QRect
-from PyQt5.QtGui import QPixmap, QFont, QDragEnterEvent, QDropEvent, QPainter
+STUDENT_DRAG = "application/x-classroommaster-student"  # marks a drag that holds a student ID
+
+
+def drag_student(source, student_id):
+    """Drag a student from this widget to a seat. Returns when the mouse button is released."""
+    data = QMimeData()
+    data.setData(STUDENT_DRAG, student_id.encode("utf-8"))
+    drag = QDrag(source)
+    drag.setMimeData(data)
+    drag.exec_(Qt.MoveAction)
+
+
+def set_fitting_font(painter, text, rect, fonts, flags=Qt.AlignCenter | Qt.TextWordWrap):
+    """Draw with the first of these fonts in which the text fits into the rectangle, or with the last one.
+
+    Returns whether it fits.
+    """
+    for font in fonts:
+        painter.setFont(font)
+        needed = painter.fontMetrics().boundingRect(rect, flags, text)
+        if needed.width() <= rect.width() and needed.height() <= rect.height():
+            return True
+    return False
 
 
 class SeatWidget(QLabel):
-    seat_clicked = pyqtSignal(int, int)
-    student_selected = pyqtSignal(str)  # New signal for student selection
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            # If there's a student in this seat, select them in the list
-            if self.student:
-                self.student_selected.emit(self.student.student_id)
-
-            # Always emit the seat clicked signal for assignment functionality
-            self.seat_clicked.emit(self.row, self.col)
+    """One seat: shows its student and reports what the user does. ClassTab decides what happens then."""
+    seat_clicked = pyqtSignal(int, int)          # row, col
+    student_dropped = pyqtSignal(str, int, int)  # student ID, row, col
+    remove_requested = pyqtSignal(int, int)      # row, col
 
     def __init__(self, row, col, parent=None):
-        try:
-            super().__init__(parent)
-            self.row = row
-            self.col = col
-            self.student = None
-            self.setFixedSize(120, 100)
-            self.setFrameStyle(QFrame.Box)
-            self.setAlignment(Qt.AlignCenter)
-            self.setStyleSheet("""
-                QLabel {
-                    border: 2px solid #ccc;
-                    border-radius: 5px;
-                    background-color: #f9f9f9;
-                    font-size: 10px;
-                    padding: 5px;
-                }
-                QLabel:hover {
-                    border-color: #007acc;
-                    background-color: #e6f3ff;
-                }
-            """)
-            self.setText(f"Seat\n{row + 1}-{col + 1}")
-            self.setAcceptDrops(True)
-            self.setContextMenuPolicy(Qt.CustomContextMenu)
-            self.customContextMenuRequested.connect(self.show_context_menu)
-        except Exception as e:
-            logging.error(f"Error initializing SeatWidget: {e}")
-            super().__init__(parent)
-            self.row = row
-            self.col = col
-            self.student = None
+        super().__init__(parent)
+        self.row = row
+        self.col = col
+        self.student = None
+        self.selected = False
+        self.has_photo = False
+        self.press_position = None  # where the left button went down, until it is a click or a drag
+        self.setFixedSize(120, 100)
+        self.setFrameStyle(QFrame.Box)
+        self.setAlignment(Qt.AlignCenter)
+        self.setWordWrap(True)
+        self.setAcceptDrops(True)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(self.show_context_menu)
+        self.assign_student(None)
+
+    # --- what the seat shows ---
 
     def assign_student(self, student):
-        """Simplified and working assign_student method"""
+        """Show this student, or an empty seat for None."""
         self.student = student
-        if student:
-            self.update_display()
-            self.setToolTip(f"{student.get_full_name()}")
+        photo = QPixmap(student.photo_path) if student and student.photo_path else QPixmap()
+        self.has_photo = not photo.isNull()
+        if self.has_photo:
+            self.setPixmap(self.photo_with_name(photo))
+        elif student:
+            self.setText(self.name_in_lines())
         else:
-            # Restore default seat text and styling - DON'T clear pixmap explicitly
             self.setText(f"Seat\n{self.row + 1}-{self.col + 1}")
-            self.setStyleSheet("""
-                QLabel {
-                    border: 2px solid #ccc;
-                    border-radius: 5px;
-                    background-color: #f9f9f9;
-                    font-size: 10px;
-                    padding: 5px;
-                }
-                QLabel:hover {
-                    border-color: #007acc;
-                    background-color: #e6f3ff;
-                }
-            """)
-            self.setToolTip("")
+        self.setToolTip(student.get_full_name() if student else "")
+        self.update_style()
 
-    def update_display(self):
-        """Updated display method - clear pixmap only when necessary"""
-        if not self.student:
-            return
+    def photo_with_name(self, photo):
+        """One picture with the photo and the name below it. A long name gets two lines or a smaller font."""
+        picture = QPixmap(118, 98)
+        picture.fill(Qt.white)
+        painter = QPainter(picture)
+        scaled = photo.scaled(100, 65, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        painter.drawPixmap((118 - scaled.width()) // 2, 5, scaled)
 
-        full_name = self.student.get_full_name()
+        fonts = []
+        for size in range(11, 6, -1):
+            font = QFont()
+            font.setPixelSize(size)
+            font.setBold(True)
+            fonts.append(font)
+        name = self.student.get_full_name()
+        name_area = QRect(5, 71, 108, 25)  # stays clear of the edges, which the border of the seat covers
+        set_fitting_font(painter, name, name_area, fonts)
+        painter.setPen(Qt.black)
+        painter.drawText(name_area, Qt.AlignCenter | Qt.TextWordWrap, name)
+        painter.end()
+        return picture
 
-        # Try to load student photo
-        if self.student.photo_path and os.path.exists(self.student.photo_path):
-            try:
-                original_pixmap = QPixmap(self.student.photo_path)
-                if not original_pixmap.isNull():
-                    combined_pixmap = QPixmap(118, 98)
-                    combined_pixmap.fill(Qt.white)
+    def name_in_lines(self):
+        name = self.student.get_full_name()
+        if len(name) <= 12:
+            return name
+        words = name.split()
+        return f"{words[0]}\n{' '.join(words[1:])}" if len(words) > 1 else f"{name[:12]}\n{name[12:]}"
 
-                    painter = QPainter(combined_pixmap)
-                    scaled_photo = original_pixmap.scaled(100, 65, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                    photo_x = (118 - scaled_photo.width()) // 2
-                    painter.drawPixmap(photo_x, 5, scaled_photo)
+    def set_selected(self, selected):
+        if selected != self.selected:
+            self.selected = selected
+            self.update_style()
 
-                    if full_name:
-                        painter.setPen(Qt.black)
-                        font = QFont()
-                        font.setPointSize(8)
-                        font.setBold(True)
-                        painter.setFont(font)
+    def update_style(self):
+        """Empty, taken and selected seats have different colours."""
+        if self.selected:
+            border, background, hover_border, hover_background = "3px solid #ff6b35", "#ffe5d9", "#ff6b35", "#ffd4c4"
+        elif self.student:
+            border, background, hover_border, hover_background = "2px solid #28a745", "#d4edda", "#007acc", "#c3e6cb"
+        else:
+            border, background, hover_border, hover_background = "2px solid #ccc", "#f9f9f9", "#007acc", "#e6f3ff"
 
-                        text_rect = QRect(0, 75, 118, 20)
-                        painter.fillRect(text_rect, Qt.white)
-                        painter.drawText(text_rect, Qt.AlignCenter, full_name)
+        if self.has_photo:
+            text = ""  # padding would cut off the edges of the picture
+        elif self.student:
+            text = "font-size: 9px; font-weight: bold; padding: 5px;"
+        else:
+            text = "font-size: 10px; padding: 5px;"
 
-                    painter.end()
-                    self.setText("")
-                    self.setPixmap(combined_pixmap)
-                    self.setStyleSheet("""
-                        QLabel {
-                            border: 2px solid #28a745;
-                            border-radius: 5px;
-                            background-color: #d4edda;
-                        }
-                        QLabel:hover {
-                            border-color: #007acc;
-                            background-color: #c3e6cb;
-                        }
-                    """)
-                    return
-            except Exception as e:
-                logging.info(f"Error creating combined image: {e}")
-
-        # Show student name only - clear pixmap here since we're showing text
-        self.setPixmap(QPixmap())
-        if full_name:
-            if len(full_name) > 12:
-                words = full_name.split()
-                if len(words) > 1:
-                    self.setText(f"{words[0]}\n{' '.join(words[1:])}")
-                else:
-                    self.setText(full_name[:12] + "\n" + full_name[12:])
-            else:
-                self.setText(full_name)
-
-        self.setStyleSheet("""
-            QLabel {
-                border: 2px solid #28a745;
-                border-radius: 5px;
-                background-color: #d4edda;
-                font-size: 9px;
-                font-weight: bold;
-                padding: 5px;
-            }
-            QLabel:hover {
-                border-color: #007acc;
-                background-color: #c3e6cb;
-            }
+        self.setStyleSheet(f"""
+            QLabel {{ border: {border}; border-radius: 5px; background-color: {background}; {text} }}
+            QLabel:hover {{ border-color: {hover_border}; background-color: {hover_background}; }}
         """)
 
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.seat_clicked.emit(self.row, self.col)
+    # --- what the user does ---
 
-    def dragEnterEvent(self, event: QDragEnterEvent):
-        if event.mimeData().hasText():
+    def mousePressEvent(self, event):
+        self.press_position = event.pos() if event.button() == Qt.LeftButton else None
+
+    def mouseMoveEvent(self, event):
+        """With the button held down, moving the mouse a little starts to drag the student."""
+        if self.student is None or self.press_position is None:
+            return
+        if (event.pos() - self.press_position).manhattanLength() >= QApplication.startDragDistance():
+            self.press_position = None  # a drag is not a click
+            drag_student(self, self.student.student_id)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.press_position is not None:
+            self.press_position = None
+            if self.rect().contains(event.pos()):
+                self.seat_clicked.emit(self.row, self.col)
+
+    def dragEnterEvent(self, event):
+        """Accept only students. Text or files from other programs are ignored."""
+        if event.mimeData().hasFormat(STUDENT_DRAG):
             event.acceptProposedAction()
 
-    def dropEvent(self, event: QDropEvent):
-        student_id = event.mimeData().text()
-        self.parent().parent().assign_student_to_seat(student_id, self.row, self.col)
-        event.acceptProposedAction()
+    def dropEvent(self, event):
+        student_id = bytes(event.mimeData().data(STUDENT_DRAG)).decode("utf-8")
+        if student_id:
+            event.acceptProposedAction()
+            self.student_dropped.emit(student_id, self.row, self.col)
 
     def show_context_menu(self, position):
+        if not self.student:
+            return
         menu = QMenu(self)
-        if self.student:
-            remove_action = QAction("Remove Student", self)
-            remove_action.triggered.connect(self.remove_student)
-            menu.addAction(remove_action)
-        if menu.actions():
-            menu.exec_(self.mapToGlobal(position))
+        remove_action = menu.addAction("Remove from Seating Plan")
+        if menu.exec_(self.mapToGlobal(position)) == remove_action:
+            self.remove_student()
+        menu.deleteLater()
 
     def remove_student(self):
-        self.parent().parent().remove_student_from_seat(self.row, self.col)
+        self.remove_requested.emit(self.row, self.col)
