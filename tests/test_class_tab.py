@@ -1,13 +1,14 @@
 """One open class: storage, seating, photos and students."""
 import pytest
 from PyQt5.QtCore import QEvent, QPoint, QPointF, Qt
-from PyQt5.QtGui import QContextMenuEvent, QDragEnterEvent, QDropEvent, QMouseEvent, QPixmap
+from PyQt5.QtGui import QContextMenuEvent, QDragEnterEvent, QDropEvent, QMouseEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QDialog
 
 import ClassTab as class_tab_module
-import SeatWidget as seat_module
-from SeatWidget import SeatWidget
+import DeskItem as desk_module
+import RoomView as view_module
+from DeskItem import STEP
 from Student import Student
 from conftest import read_rows, reopen, seats_on_disk, seats_on_screen
 
@@ -99,7 +100,7 @@ def test_buttons_do_not_act_on_a_student_who_is_no_longer_highlighted(open_tab, 
 
 def test_only_the_selected_seat_is_highlighted(open_tab):
     def highlighted():
-        return [pos for pos, seat in tab.seat_widgets.items() if "#ffe5d9" in seat.styleSheet()]
+        return [desk.place for desk in tab.view.desks if desk.look() == desk_module.SELECTED]
 
     tab = open_tab("A", students=2)
     choose(tab, "s1")
@@ -112,50 +113,67 @@ def test_only_the_selected_seat_is_highlighted(open_tab):
 
 # --- mouse: click, drag and right-click ------------------------------------
 
-def mouse(seat, kind, x, y):
-    """Send a mouse event with the left button to a seat."""
+def point(tab, place, x=0, y=0):
+    """The middle of a desk on the canvas, moved by this many pixels."""
+    return tab.view.mapFromScene(QPointF((place[1] + 1) * STEP, (place[0] + 1) * STEP)) + QPoint(x, y)
+
+
+def mouse(tab, kind, position):
+    """Send a mouse event with the left button to the canvas."""
     button = Qt.NoButton if kind == QEvent.MouseMove else Qt.LeftButton
     held = Qt.NoButton if kind == QEvent.MouseButtonRelease else Qt.LeftButton
-    QApplication.sendEvent(seat, QMouseEvent(kind, QPointF(x, y), button, held, Qt.NoModifier))
+    QApplication.sendEvent(tab.view.viewport(), QMouseEvent(kind, QPointF(position), button, held, Qt.NoModifier))
 
 
 @pytest.fixture
 def drop_on(monkeypatch):
-    """drop_on(seat): the next drag ends on this seat, as if the user had let go there."""
-    def choose_seat(seat):
+    """drop_on(tab, place): the next drag ends on this desk, as if the user had let go there."""
+    def choose_desk(tab, place):
         def exec_(drag, *actions):
-            assert seat.acceptDrops()
-            enter = QDragEnterEvent(QPoint(5, 5), Qt.MoveAction, drag.mimeData(), Qt.LeftButton, Qt.NoModifier)
-            seat.dragEnterEvent(enter)
+            view, position = tab.view, point(tab, place)
+            assert view.acceptDrops()
+            enter = QDragEnterEvent(position, Qt.MoveAction, drag.mimeData(), Qt.LeftButton, Qt.NoModifier)
+            view.dragEnterEvent(enter)
             assert enter.isAccepted()
-            seat.dropEvent(QDropEvent(QPointF(5, 5), Qt.MoveAction, drag.mimeData(), Qt.LeftButton, Qt.NoModifier))
+            view.dropEvent(QDropEvent(QPointF(position), Qt.MoveAction, drag.mimeData(), Qt.LeftButton, Qt.NoModifier))
             return Qt.MoveAction
-        monkeypatch.setattr(seat_module.QDrag, "exec_", exec_)
-    return choose_seat
+        monkeypatch.setattr(desk_module.QDrag, "exec_", exec_)
+    return choose_desk
 
 
-def test_drag_from_the_list_to_a_seat(open_tab, drop_on):
-    tab = open_tab("A", students=2, seated=False)
-    drop_on(tab.seat_widgets[(2, 4)])
+@pytest.fixture
+def shown_tab(open_tab):
+    """open_tab() in a visible window: the canvas has its real size, so a position on it is exact enough."""
+    def _open(name="A", **kwargs):
+        tab = open_tab(name, **kwargs)
+        tab.window().resize(1200, 800)
+        tab.window().show()
+        QApplication.processEvents()
+        return tab
+    return _open
+
+
+def test_drag_from_the_list_to_a_seat(shown_tab, drop_on):
+    tab = shown_tab("A", students=2, seated=False)
+    drop_on(tab, (2, 4))
     tab.student_list.setCurrentRow(1)
     tab.student_list.startDrag(Qt.MoveAction)
     assert seats_on_screen(tab) == seats_on_disk("A") == {(2, 4): "s1"}
     assert tab.student_list.count() == 2 and tab.selected_student_id is None
 
 
-def test_drag_from_seat_to_seat_swaps(open_tab, drop_on):
-    tab = open_tab("A", students=2, rows=1, cols=3)
-    drop_on(tab.seat_widgets[(0, 2)])
-    seat = tab.seat_widgets[(0, 0)]
-    mouse(seat, QEvent.MouseButtonPress, 10, 10)
-    mouse(seat, QEvent.MouseMove, 60, 60)
-    mouse(seat, QEvent.MouseButtonRelease, 60, 60)
+def test_drag_from_seat_to_seat_swaps(shown_tab, drop_on):
+    tab = shown_tab("A", students=2, rows=1, cols=3)
+    drop_on(tab, (0, 2))
+    mouse(tab, QEvent.MouseButtonPress, point(tab, (0, 0)))
+    mouse(tab, QEvent.MouseMove, point(tab, (0, 0), 30, 30))
+    mouse(tab, QEvent.MouseButtonRelease, point(tab, (0, 0), 30, 30))
     assert seats_on_screen(tab) == seats_on_disk("A") == {(0, 0): "s1", (0, 2): "s0"}
     assert tab.selected_student_id is None, "a drag must not count as a click too"
 
 
 def test_after_a_drag_that_misses_the_seats_nobody_is_selected(open_tab, monkeypatch):
-    monkeypatch.setattr(seat_module.QDrag, "exec_", lambda drag, *actions: Qt.IgnoreAction)
+    monkeypatch.setattr(desk_module.QDrag, "exec_", lambda drag, *actions: Qt.IgnoreAction)
     tab = open_tab("A", students=2, seated=False)
     choose(tab, "s0")
     tab.student_list.setCurrentRow(1)
@@ -164,25 +182,41 @@ def test_after_a_drag_that_misses_the_seats_nobody_is_selected(open_tab, monkeyp
     assert tab.selected_student_id is None and seats_on_disk("A") == {}
 
 
-def test_a_click_may_wobble_a_little(open_tab):
-    tab = open_tab("A", students=1)
-    seat = tab.seat_widgets[(0, 0)]
-    mouse(seat, QEvent.MouseButtonPress, 10, 10)
-    mouse(seat, QEvent.MouseMove, 12, 11)
-    mouse(seat, QEvent.MouseButtonRelease, 12, 11)
+def test_a_click_may_wobble_a_little(shown_tab):
+    tab = shown_tab("A", students=1)
+    mouse(tab, QEvent.MouseButtonPress, point(tab, (0, 0)))
+    mouse(tab, QEvent.MouseMove, point(tab, (0, 0), 2, 1))
+    mouse(tab, QEvent.MouseButtonRelease, point(tab, (0, 0), 2, 1))
     assert tab.selected_student_id == "s0"
 
 
-def test_right_click_menu_unseats_the_student(open_tab, monkeypatch):
+@pytest.mark.parametrize("place", [(0, 2), (0, 3.5)], ids=["another_seat", "the_floor"])
+def test_letting_go_elsewhere_is_no_click(shown_tab, place):
+    tab = shown_tab("A", students=1, rows=1, cols=4, aisle_after_cols=[1])
+    tab.seat_clicked(0, 0)
+    mouse(tab, QEvent.MouseButtonPress, point(tab, place))
+    mouse(tab, QEvent.MouseButtonRelease, point(tab, (0, 0)))
+    assert tab.selected_student_id == "s0" and seats_on_disk("A") == {(0, 0): "s0"}
+
+
+def test_click_on_the_floor_clears_the_selection(shown_tab):
+    tab = shown_tab("A", students=1, rows=1, cols=4, aisle_after_cols=[0, 1])
+    tab.seat_clicked(0, 0)
+    QTest.mouseClick(tab.view.viewport(), Qt.LeftButton, Qt.NoModifier,
+                     tab.view.mapFromScene(QPointF(2.5 * STEP, STEP)))
+    assert tab.selected_student_id is None and seats_on_disk("A") == {(0, 0): "s0"}
+
+
+def test_right_click_menu_unseats_the_student(shown_tab, monkeypatch):
     menus = []
 
     def exec_(menu, position):
         menus.append([action.text() for action in menu.actions()])
         return menu.actions()[0]
-    monkeypatch.setattr(seat_module.QMenu, "exec_", exec_)
-    tab = open_tab("A", students=2)
+    monkeypatch.setattr(view_module.QMenu, "exec_", exec_)
+    tab = shown_tab("A", students=2)
     for position in ((0, 0), (2, 2)):  # the second seat is empty and has no menu
-        QApplication.sendEvent(tab.seat_widgets[position], QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(5, 5)))
+        QApplication.sendEvent(tab.view.viewport(), QContextMenuEvent(QContextMenuEvent.Mouse, point(tab, position)))
     assert menus == [["Remove from Seating Plan"]]
     assert seats_on_screen(tab) == seats_on_disk("A") == {(0, 2): "s1"} and "s0" in tab.students
 
@@ -228,8 +262,9 @@ def test_edit_student_keeps_id_and_seat(open_tab, monkeypatch):
 
 def test_seat_shows_name_and_position(open_tab):
     tab = open_tab("A", students=1)
-    assert tab.seat_widgets[(0, 0)].toolTip() == "Name0 Surname0"
-    assert tab.seat_widgets[(2, 4)].text() == "Seat\n7"
+    taken, empty = tab.view.desk_at((0, 0)), tab.view.desk_at((2, 4))
+    assert (taken.name, taken.toolTip()) == ("Name0 Surname0", "Name0 Surname0")
+    assert (empty.name, empty.toolTip(), empty.number) == ("", "", 7)
 
 
 # --- photos ----------------------------------------------------------------
@@ -243,20 +278,6 @@ def test_auto_assign_photo_names(open_tab, tmp_path, filename):
     tab.photo_folder_path = str(photos)
     tab.auto_assign_photos()
     assert read_rows("A", "students.csv")[0][4] == str(photos / filename)
-
-
-def test_photo_seat_is_not_squeezed_after_it_was_selected(open_tab, tmp_path):
-    photo = QPixmap(80, 100)
-    photo.fill(Qt.blue)
-    photo.save(str(tmp_path / "p.png"))
-    tab = open_tab("A", students=1)
-    tab.students["s0"].photo_path = str(tmp_path / "p.png")
-    tab.apply_seating_arrangement()
-    seat = tab.seat_widgets[(0, 0)]
-    before = seat.styleSheet()
-    choose(tab, "s0")
-    tab.clear_selection()
-    assert seat.has_photo and "padding" not in before and seat.styleSheet() == before
 
 
 def test_auto_assign_needs_a_folder(open_tab, dialogs):

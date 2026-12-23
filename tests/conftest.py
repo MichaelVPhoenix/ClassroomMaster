@@ -46,7 +46,7 @@ def make_class(name, students=6, rows=2, cols=4, seated=True, prefix="s", folder
     """Write a class folder to ./classes and return its path.
 
     old_format: as saved before the room editor existed, with rows, columns and aisles in the settings.
-    The room has a size, so the room editor shows the desks at the places where they are saved.
+    The room has a size, so the canvas shows the desks at the places where they are saved.
     """
     path = Path("classes") / (folder or name)
     path.mkdir(parents=True, exist_ok=True)
@@ -89,7 +89,7 @@ def seats_on_disk(folder):
 
 
 def seats_on_screen(tab):
-    return {pos: seat.student.student_id for pos, seat in tab.seat_widgets.items() if seat.student}
+    return {desk.place: desk.student_id for desk in tab.view.desks if desk.student_id}
 
 
 class Dialogs:

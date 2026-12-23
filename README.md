@@ -31,15 +31,17 @@ ClassroomMaster Desktop is a PyQt5-based application designed to help educators 
 - Seat swapping functionality
 - Random arrangement generator
 - Empty seats show their number (1, 2, 3 in reading order)
+- "Undo" (Ctrl+Z) and "Redo" (Ctrl+Y) for seating, the random arrangement, desks and room size, up to 100 steps while the class is open. They do not cover adding, editing or removing students
 
-### Room Editor ("Edit Room")
+### Desks
+The room is part of the class window. "Move: Students | Desks" above it decides what dragging moves. With "Desks" the desk tools appear. Every change is saved at once.
 - Set the width and depth of the room, from 1 to 50 desks
 - Start from a layout: rows, pairs, islands of 4 or 6, or a U-shape
 - Or copy the room of another class, with its size (without its students)
 - Drag desks, which snap into place in steps of half a desk, or move them with the arrow keys
 - Rotate a desk or a whole island by 15 degrees with "Rotate Left" and "Rotate Right", or Shift+R and R. Rotated desks move in steps of an eighth of a desk. Names and photos stay upright
 - Double-click a desk to select its whole island, double-click the floor to add a desk
-- Remove desks, undo, cancel
+- Remove desks
 - Students stay at their desk. The app asks before anyone loses a seat
 
 ### Photo Integration
@@ -59,7 +61,7 @@ ClassroomMaster Desktop is a PyQt5-based application designed to help educators 
 ### User Interface
 - Multi-tab interface for handling multiple classes
 - Welcome tab with recent classes and quick actions
-- The room is shown in the middle of the window, with scroll bars if it does not fit
+- The whole class fits into the window. Zoom with the slider, "-", "+" or Ctrl + mouse wheel. "Whole Class" fits it in again
 - Context menus for seat-specific actions
 - Status bar feedback for user actions
 - Modern styling with hover effects
@@ -68,8 +70,9 @@ ClassroomMaster Desktop is a PyQt5-based application designed to help educators 
 
 ### Core Components
 - **Student Class**: Data model for student information with ID generation
-- **SeatWidget**: Custom QLabel that shows one seat with visual feedback
-- **RoomEditor**: Dialog in which the desks are placed
+- **DeskItem**: One desk on the canvas, with visual feedback
+- **RoomView**: The canvas with the room, undo and redo
+- **RoomPanel**: The controls around the canvas
 - **ClassTab**: Main workspace for individual class management
 - **StudentDialog**: Modal form for adding/editing student details
 - **HTMLClassParser**: Utility for importing data from HTML files
@@ -85,10 +88,11 @@ project_root/
 ├── ClassroomMaster.py       # Starts the app
 ├── MainWindow.py            # Window, menu, tabs, import
 ├── WelcomeTab.py            # Home tab
-├── ClassTab.py              # One class: students, seats, PDF, saving
-├── SeatWidget.py            # One seat
-├── pdf_seat.py              # Places names and photos in the PDF
-├── RoomEditor.py            # "Edit Room" window
+├── ClassTab.py              # One class: students, seating, PDF, saving
+├── RoomPanel.py             # Controls around the room
+├── RoomView.py              # The room on screen: mouse, keys, zoom, undo
+├── DeskItem.py              # One desk
+├── seat_layout.py           # Places names and photos, on screen and in the PDF
 ├── room.py                  # Where desks stand, room size, ready-made layouts
 ├── Student.py               # Student data
 ├── *Dialog.py               # Dialogs
@@ -142,7 +146,7 @@ Tests use made-up students in temporary folders. "xfailed" means a [known bug](d
 2. **Create Class**: Use "Create New Class" with a number of rows and columns
 3. **Add Students**: Input student details and photos via dialog forms
 4. **Assign Seats**: Drag a student onto a seat, or click the student and then the seat
-5. **Arrange**: Set up the desks with "Edit Room", then place students by hand or at random
+5. **Arrange**: Click "Desks" to set up the desks, then "Students" to place students by hand or at random
 6. **Export Results**: Generate PDF seating plans for printing
 7. **Save Progress**: All changes auto-save to persistent storage
 

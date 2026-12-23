@@ -15,7 +15,7 @@ You review changes to ClassroomMaster, a PyQt5 desktop app teachers use to store
 Look first for what has gone wrong in this project before:
 - **Data loss.** Almost every click saves at once. Can this write empty, partial or stale data over good files, or touch another class's folder?
 - **Crashes.** An exception inside a Qt slot or event handler ends the whole app. After `setParent(None)`, keep a Python reference to the widget before using it again.
-- **Screen and data out of step.** `seating_arrangement`, `students` and `seat_widgets` must agree after every action, and so must `selected_student_id`.
+- **Screen and data out of step.** `seating_arrangement`, `students` and the desks on the canvas (`RoomView.desks`) must agree after every action, and so must `selected_student_id`.
 - **Wrong names.** Folder name, `class_name` and tab title are three different things.
 - **PDF units.** The printer works at about 1200 dpi, so sizes given as fixed pixels are tiny.
 

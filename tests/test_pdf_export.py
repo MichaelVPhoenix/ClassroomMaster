@@ -12,7 +12,7 @@ import room
 from PdfDialog import LARGEST_SEATS, PdfDialog
 from Student import Student
 from conftest import reopen
-from pdf_seat import PdfSeat
+from seat_layout import SeatLayout
 
 
 @pytest.fixture
@@ -171,7 +171,7 @@ def test_large_room_with_angles_and_photos_stays_on_the_page(dialogs, monkeypatc
     angles = {desk: (15, 45, 75)[i % 3] for i, desk in enumerate(desks) if i % 7 == 0 or i in (19, 380, 399)}
     seats = {desks[0]: "s0", desks[1]: "s1", desks[399]: "s2"}
     students = {sid: Student("Ada", sid, "", str(tmp_path / "p.png"), sid) for sid in seats.values()}
-    class_storage.create(class_storage.ClassData("Room", desks, "", students, seats, angles=angles))
+    class_storage.create(class_storage.ClassData("Room", desks, "", students, seats, (100, 100), angles))
     monkeypatch.setattr(class_tab_module, "QPainter", RecordingPainter)
     tab = reopen("Room")
     assert len(tab.desks) == 400 and tab.desk_angles == angles and len(tab.seating_arrangement) == 3
@@ -390,7 +390,7 @@ def test_a_name_with_a_photo_stays_in_desks_of_any_size_and_is_only_cut_with_dot
     mm, cut = printer.resolution() / 25.4, []
     try:
         for side in [*range(160, 1400, 310), *range(1400, 2201, 80), *range(2600, 9001, 1280)]:
-            seat = PdfSeat(10000, 10000, side, angle, min(mm, side * 0.04))
+            seat = SeatLayout(10000, 10000, side, angle, min(mm, side * 0.04))
             for name in ("Ada Example", "Wolfeschlegelsteinhausenbergerdorff" * 3):
                 place = seat.place_name(painter, name, 0.75)
                 assert place, side

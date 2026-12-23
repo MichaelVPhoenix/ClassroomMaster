@@ -68,7 +68,7 @@ class HelpDialog(QDialog):
                 <li><strong>Click "Create New Class"</strong> on the Home tab or use File &gt; New Class</li>
                 <li><strong>Enter a class name</strong> (avoid special characters like / \\ : * ? " &lt; &gt; |)</li>
                 <li><strong>Set initial grid size</strong> - choose rows and columns for your classroom layout
-                    <ul><li>You can move, add and remove desks later with "Edit Room"</li>
+                    <ul><li>You can move, add and remove desks later: click "Desks" above the room</li>
                     <li>Consider your actual classroom layout when choosing dimensions</li></ul>
                 </li>
                 <li><strong>Click OK</strong> - your new class tab will open automatically</li>
@@ -128,7 +128,15 @@ class HelpDialog(QDialog):
                 </li>
                 <li><strong>If the seat is taken:</strong> two seated students swap places. A student who had no seat takes the place, and the other one stays in the class without a seat</li>
                 <li><strong>Empty a seat:</strong> Right-click it and choose "Remove from Seating Plan". The student stays in the class</li>
+                <li><strong>Take a change back:</strong> Click "Undo" or press Ctrl+Z. "Redo" or Ctrl+Y makes it again. This works for the seating and the desks as long as the class is open, but not for adding, editing or removing students</li>
             </ol>
+            <p>Dragging moves students while "Students" is chosen above the room. If a desk moves instead, click "Students".</p>
+
+            <h3>Zoom</h3>
+            <ul>
+                <li><strong>Whole Class:</strong> Shows all seats at once, and keeps doing so when you change the size of the window</li>
+                <li><strong>Zoom in or out:</strong> Use the slider, "+" and "−", or hold Ctrl and turn the mouse wheel over a seat. The PDF does not change</li>
+            </ul>
 
             <h3>Random Assignment</h3>
             <ol>
@@ -137,16 +145,16 @@ class HelpDialog(QDialog):
             </ol>
 
             <h2>Editing the Room</h2>
-            <p>Click "Edit Room" to place the desks as they really stand, for example in islands:</p>
+            <p>Click "Desks" above the room to place the desks as they really stand, for example in islands. Every change is saved at once, and "Undo" takes it back:</p>
             <ol>
                 <li><strong>Start from a layout:</strong> Choose rows, pairs, islands or a U-shape and click "Use This Layout". Or copy the room of another class</li>
-                <li><strong>Set the room size:</strong> Up to 50 desks wide and deep. The seating plan and the PDF show only the part with desks in it</li>
+                <li><strong>Set the room size:</strong> Up to 50 desks wide and deep. The PDF, and the room while you move students, show only the part with desks in it</li>
                 <li><strong>Move desks:</strong> Drag a desk, or use the arrow keys. Desks snap into place in steps of half a desk, rotated desks in finer steps</li>
                 <li><strong>Move an island:</strong> Double-click one of its desks to select all of it, then drag it. Or drag a frame around the desks</li>
                 <li><strong>Rotate desks:</strong> Select a desk or an island and click "Rotate Left" or "Rotate Right", or press Shift+R or R. Every click turns it by 15 degrees. For a slanted island, place its desks side by side first, then rotate all of it</li>
                 <li><strong>Add a desk:</strong> Double-click the floor, or click "Add Desk"</li>
                 <li><strong>Remove desks:</strong> Select them and press Delete. The app asks before anyone loses a seat</li>
-                <li><strong>Click "Done"</strong> - students stay at their desk, and the PDF shows the same room. "Undo" takes back one step, "Cancel" everything</li>
+                <li><strong>Click "Students"</strong> when the room is finished. Students stay at their desk, and the PDF shows the same room</li>
             </ol>
 
             <h2>Opening Existing Classes</h2>

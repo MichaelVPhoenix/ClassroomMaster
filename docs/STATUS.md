@@ -1,12 +1,18 @@
 # Project status
 
-**Last updated:** 2026-12-22
+**Last updated:** 2026-12-23
 
 ## In short
 
-The room editor is built: "Edit Room" places desks freely, for example in islands. The room now has a size of its own, and the PDF export asks for the page.
-Desks can be rotated in steps of 15 degrees.
-All of this is in both `ClassroomMaster.exe` files (here and in `dist/`), built on 2026-12-22 at 23:20. So are the larger and better placed names in the PDF.
+**New, on the branch `room-in-class-window`, not in `master` yet:** the room is now part of the class window.
+The "Edit Room" button and its window are gone. "Move: Students | Desks" above the room decides what dragging moves.
+There are now "Undo" and "Redo" (Ctrl+Z, Ctrl+Y) and a zoom.
+It is tested automatically, **not yet tried by hand**.
+
+`ClassroomMaster.exe` (here and in `dist/`) has all of this. It was built on 2026-12-23 at 17:34 from the code of this branch.
+It was tried in a real window with made-up classes, with no errors in the log: HTML import, opening an old class, random arrangement,
+layout, room size, adding, moving and rotating desks, undo and redo, zoom, PDF and closing.
+The desk was dragged with mouse messages sent to the window. **A real mouse, and dragging students, are not yet tried in the `.exe`.**
 
 49 bugs are fixed. There are no known open bugs.
 
@@ -15,11 +21,13 @@ After that, older versions cannot open some or all classes. To go back, use a pr
 
 | Program | What it cannot open | Classes from just before the next version |
 |---|---|---|
+| `ClassroomMaster_old_2026-12-22_23-20.exe` ("Edit Room" window) | none, the format is the same | not needed |
 | `ClassroomMaster_old_2026-12-22_22-40.exe` (smaller names in the PDF) | none, the format is the same | not needed |
 | `ClassroomMaster_old_2026-12-22_21-43.exe` (no rotating) | classes with a rotated desk, or one between two steps | `classes_backup_2026-12-22_22-45` |
 | `ClassroomMaster_old_2026-12-22.exe` (no room editor) | all classes in the new format | `classes_backup_2026-12-22` |
 
 The last two show an error then and change nothing. Changes made after a backup are not in it.
+`dist/classes` was also backed up before the latest `.exe`, as `dist/classes_backup_2026-12-23_17-37`.
 
 **Do not start `ClassroomMaster_old_2025-09-03.exe`.** Those are backups of the old version, with all the old bugs.
 They must never open a converted class. From reading their code (not tried): they do not refuse it,
@@ -29,7 +37,7 @@ Delete them when the new one has proved itself.
 | | |
 |---|---|
 | Last update on `master` | 2026-12-22 |
-| Tests | 497 pass, no expected failures |
+| Tests | 547 pass, no expected failures (on the branch) |
 | Open bugs | none known, see [KNOWN_ISSUES.md](KNOWN_ISSUES.md) |
 
 ## Is the data safe?
@@ -39,6 +47,7 @@ Much safer than before, when running from the code:
 - A class with a damaged or missing file is not opened, and you are told why.
 - Old files are replaced only when all new ones are complete.
 - The app asks before removing desks or a new layout takes a seat, before an import replaces a class, and before "Random Arrangement" replaces a seating plan.
+- "Undo" takes back changes of desks and seating while the class is open. It does not cover adding, editing or removing students.
 - Files of an open class that Excel changed are not overwritten silently. If you did nothing new in the app, the class is loaded again. Otherwise the app asks, and "No" keeps the files.
 - The app notices such changes only when it saves. An open tab does not show your Excel edits at once.
 - An import in which no student name can be read is refused.
@@ -57,13 +66,16 @@ Excel removes leading zeros from student IDs ("00123" becomes "123"). The app no
 | Create, open, rename, delete classes | Works. If a file of the class is open in Excel, nothing is deleted and you are told why |
 | Add, edit, remove students | Works |
 | Seat by clicking, swap, unseat (button or right-click) | Works |
-| Drag and drop | New. Tested with simulated mouse events, **not yet with a real mouse** |
+| Drag and drop | Tested with simulated mouse events, **not yet with a real mouse** |
 | Random arrangement | Works, asks before replacing a seating plan |
-| Room editor ("Edit Room") | New. Layouts (rows, pairs, islands of 4 or 6, U-shape), copying another class's room, moving, adding and removing desks, undo. Asks before anyone loses a seat. Tested automatically, and in the `.exe` with made-up students (layout, "Done"). **Dragging desks is not yet tried with a real mouse** |
-| Rotated desks | New. "Rotate Left" and "Rotate Right" (keys Shift+R and R) turn the selected desks together by 15 degrees, so an island keeps its shape. Refused if other desks are in the way or the room is too small. At a wall the desks move inwards. Undo covers it. Rotated desks move in steps of an eighth of a desk. Tested automatically, and in the `.exe` with made-up students. **Not yet tried with a real mouse** |
-| Room size | New. Width and depth from 1 to 50 desks, set in the room editor. Desks stop at the walls. A smaller room moves the desks inside, or is refused if they do not fit. The class tab and the PDF show only the part with desks. Tested automatically and in the `.exe`, not tried by hand |
-| Grid size boxes and "Aisle Settings" | Removed, the room editor replaces them. New classes and imports still start with rows and columns |
-| Seat numbers | 1, 2, 3 in reading order (before: "2-3") |
+| Desks ("Move: Desks") | Part of the class window. Layouts (rows, pairs, islands of 4 or 6, U-shape), copying another class's room, moving, adding and removing desks. Every change is saved at once, there is no "Done" or "Cancel". Asks before anyone loses a seat. Choosing a student in the list goes back to "Students". Tested automatically. **Not yet tried by hand** |
+| Undo and Redo | New. "Undo" (Ctrl+Z) and "Redo" (Ctrl+Y) cover desks, room size, seating and "Random Arrangement", up to 100 steps, while the class is open. Holding the keys is one step. They do not cover adding, editing or removing students, and never bring back a removed student. A new change clears "Redo". Tested automatically |
+| Zoom | New. Slider, "-", "+", Ctrl + mouse wheel and "Whole Class", below the room. The whole class fits into the window at the start and after resizing, until you zoom yourself. Tested automatically |
+| Rotated desks | "Rotate Left" and "Rotate Right" (keys Shift+R and R) turn the selected desks together by 15 degrees, so an island keeps its shape. Refused if other desks are in the way or the room is too small. At a wall the desks move inwards. Rotated desks move in steps of an eighth of a desk. Tested automatically. **Not yet tried with a real mouse** |
+| Room size | Width and depth from 1 to 50 desks, set with the desk tools. Desks stop at the walls. A smaller room moves the desks inside, or is refused if they do not fit. While you move students, and in the PDF, only the part with desks is shown. Tested automatically, not tried by hand |
+| Grid size boxes and "Aisle Settings" | Removed. New classes and imports still start with rows and columns |
+| Seat numbers | 1, 2, 3 in reading order |
+| Names on the screen | New. Placed in the same way as in the PDF. A preferred name that only repeats the first name is left out |
 | Student photos, auto-assign from a folder | Works |
 | Import from HTML (Set List, Tutor List) | Works for the current school exports |
 | Export to PDF | Works. First asks for the page (automatic, portrait or landscape; A4 or A3), tested automatically and in the `.exe`. New: larger names (up to 14 pt, the same size for most), in the middle of the desk or below the photo, clear of the lines, also in rotated desks. A preferred name that only repeats the first name is left out. Long names get a smaller font and can take space from the photo. Very long ones can end in three dots. Tested automatically, and pages exported with the `.exe` and made-up classes looked right. **Not yet printed on paper, or tried with your classes** |
@@ -82,22 +94,27 @@ Excel removes leading zeros from student IDs ("00123" becomes "123"). The app no
 - Importing over a class still replaces its room, after a question.
 - One desk far from the others makes all seats in the PDF smaller, because the page covers the whole distance.
 - The page choice for the PDF is remembered while the class tab is open. It is not saved.
-- A trial run of the real program with made-up students (not shown on screen) went through without errors in the log. That was before the latest fixes (KI-41 to KI-49) and before the room editor.
-- Checked read-only with the rotating code: all 6 saved classes load completely (86 of 86 seats), 5 of them still in the old format.
-- Pictures of the editor, the class tab and a PDF with made-up students and rotated desks looked right.
+- A trial run of the real program with made-up students (not shown on screen) went through without errors in the log. That was before the latest fixes (KI-41 to KI-49) and before desks could be placed freely.
+- Checked with the new code: all 6 saved classes open completely. They were opened with saving switched off, and no file changed.
+- A class saved without a room size gets one when it is opened, with free space around the desks. It is written with the next save, which includes closing the class.
+- The window needs at least 849 pixels in width.
+- Speed, measured with made-up data: opening 30 students with large photos takes 3.4 seconds. Moving a student or a desk step takes about 16 ms or less. With 400 desks some steps take 0.1 to 0.45 seconds.
 - Checked earlier on 2026-12-22: the 7 school export files give the same groups and students as before.
 
 ## Next steps
 
 1. Export one of your classes to PDF and print it, to check the names.
-2. Try the room editor (also rotating and the room size), the PDF page window and drag and drop with a real mouse.
-3. Try the new questions: change a class file in Excel, then drag a student onto a seat and answer "No".
-4. Load classes directly from iSAMS: see [ISAMS_PLAN.md](ISAMS_PLAN.md). First send the questions in it to the school's iSAMS administrator.
+2. Try the new class window with a real mouse: both "Move" modes, rotating, room size, Undo and Redo, zoom, drag and drop, and the PDF page window.
+3. Then merge the branch into `master`.
+4. Try the new questions: change a class file in Excel, then drag a student onto a seat and answer "No".
+5. Load classes directly from iSAMS: see [ISAMS_PLAN.md](ISAMS_PLAN.md). First send the questions in it to the school's iSAMS administrator.
 
 ## Recent changes
 
 Newest first. The `docs-updater` agent adds a line after each update.
 
+- 2026-12-23: `.exe` with the room in the class window built and put in place. Tried in a real window with made-up classes, no errors in the log. No code changed.
+- 2026-12-23: The room is part of the class window. "Edit Room" is gone. Undo, Redo and zoom added. On the branch `room-in-class-window`. 547 tests pass.
 - 2026-12-22: `.exe` with the larger names in the PDF built and put in place. Tried in a real window with made-up students: import, an old class with room change and PDF, rotated desks with photos and PDF. No app code changed.
 - 2026-12-22: Names in the PDF are larger and placed better, also in rotated desks. New file `pdf_seat.py`. 497 tests pass.
 - 2026-12-22: `.exe` with rotating built and put in place. Tried in a real window with made-up students: import, opening an old class and one with rotated desks, rotating with button and key, PDF. The `.exe` before it refuses a class with rotated desks and leaves its files alone. Both `classes` folders backed up first. No app code changed.
@@ -111,5 +128,3 @@ Newest first. The `docs-updater` agent adds a line after each update.
 - 2026-12-22: KI-01 to KI-37 fixed. Drag and drop added, aisles finished, new `class_storage.py`. KI-38 to KI-48 found. 245 tests pass, 12 expected failures.
 - 2026-12-22: Aisles checked again. 7 tests added, KI-36 and KI-37 found, KI-01, KI-03 and KI-13 reach further than first noted. No app code changed.
 - 2026-12-22: First full code review, 108 tests, three checking agents with a hook, this documentation, `.gitignore` for pupils' data, requirements files. No app code changed.
-- Not dated: Aisles between seats added in `ClassTab.py`.
-- 2025-09-03: Opening a class fixed, better PDF file names, clean-up (`a360faa`).

@@ -1,26 +1,25 @@
 import logging
-import math
 import os
-from PyQt5.QtCore import Qt, QEvent, QThread, QTimer, pyqtSignal
-from PyQt5.QtGui import QPixmap, QFont, QPainter, QPen
+from PyQt5.QtCore import Qt, QThread, QTimer, pyqtSignal
+from PyQt5.QtGui import QFont, QPainter, QPen, QPixmap
 from PyQt5.QtPrintSupport import QPrinter
 from PyQt5.QtWidgets import (
     QAbstractItemView, QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QLabel, QDialog, QFileDialog, QMessageBox,
-    QListWidget, QListWidgetItem, QScrollArea, QGroupBox,
+    QListWidget, QListWidgetItem, QGridLayout, QGroupBox,
     QSizePolicy, QSplitter, QInputDialog
 )
 import class_storage
 import room
+from DeskItem import drag_student
 from PdfDialog import LARGEST_SEATS, ORIENTATIONS, PAPERS, PdfDialog
-from RoomEditor import RoomEditor
-from SeatWidget import HEIGHT, STEP_HEIGHT, STEP_WIDTH, WIDTH, SeatWidget, drag_student
+from RoomPanel import RoomPanel
 from StudentDialog import StudentDialog
-from pdf_seat import PdfSeat, common_size
+from seat_layout import SeatLayout, common_size
 
 
 class StudentList(QListWidget):
-    """The students of the class. They can be dragged from here onto a seat."""
+    """The students of the class. They can be dragged from here to a desk."""
     drag_ended = pyqtSignal()
     key_pressed = pyqtSignal()  # the key may have moved the highlight
 
@@ -42,8 +41,7 @@ class StudentList(QListWidget):
 
 class ClassTab(QWidget):
     """
-    A tab widget representing a class with student management,
-    seating grid, and photo integration.
+    One open class: its students, the room with the seating plan, photos and the PDF.
     """
 
     def __init__(self, folder, parent=None):
@@ -52,6 +50,7 @@ class ClassTab(QWidget):
         logging.info(f"Opening class: {folder}")
         self.known_files = class_storage.read_files(folder)  # as this tab last read or wrote them
         data = class_storage.load(folder)
+        self.furnish(data)
         self.saved_contents = class_storage.file_contents(data)  # differs from the current one after a change here
         self.files_kept = False  # did the last save leave the files as another program had changed them?
         self.reload_timer = QTimer(self)
@@ -59,7 +58,7 @@ class ClassTab(QWidget):
         self.reload_timer.timeout.connect(self.reload)
         self.folder = folder  # identifies the class, unlike its name
         self.class_name = data.class_name
-        self.room_size = data.room_size  # None if the user has not chosen it
+        self.room_size = data.room_size  # (depth, width), see room.py
         self.desks = data.desks  # [(row, col)], sorted; room.py explains the numbers
         self.desk_angles = data.angles  # {desk: angle} of the desks that do not stand straight
         self.students = data.students  # {student_id: Student}
@@ -69,18 +68,25 @@ class ClassTab(QWidget):
         self.student_list = StudentList()
         self.photo_path_label = QLabel(
             f"Folder: {self.photo_folder_path}" if self.photo_folder_path else "No folder selected")
-        self.scroll_area = QScrollArea()
-        self.room_widget = QWidget()  # exactly as large as the room
-        self.seat_widgets = {}  # {desk: SeatWidget}
+        self.room_panel = RoomPanel(self.students, lambda: self.folder)
+        self.view = self.room_panel.view  # shows the desks and students, and lets the user move them
         self.selected_student_id = None
         self.pdf_page = (LARGEST_SEATS, "A4")  # chosen last; not saved
 
-        self.installEventFilter(self)
         self.setup_ui()
         self.update_student_list()
-        self.rebuild_room()
+        self.room_panel.show_room(self.room_size, {desk: self.seating_arrangement.get(desk) for desk in self.desks},
+                                  self.desk_angles)
         logging.info(f"Opened class '{self.class_name}': {len(self.students)} students, "
                      f"{len(self.seating_arrangement)} of them seated.")
+
+    @staticmethod
+    def furnish(data):
+        """Give a room without a size, from an older version, some space around its desks. All desks move together."""
+        floor, desks, angles = room.furnished(data.desks, data.room_size, data.angles)
+        new_places = dict(zip(data.desks, desks))
+        data.seating_arrangement = {new_places[desk]: student_id for desk, student_id in data.seating_arrangement.items()}
+        data.room_size, data.desks, data.angles = floor, desks, angles
 
     def setup_ui(self):
         """Initialize the UI layout and widgets."""
@@ -121,9 +127,6 @@ class ClassTab(QWidget):
         export_pdf_btn = QPushButton("Export to PDF")
         export_pdf_btn.clicked.connect(self.export_to_pdf)
         actions_layout.addWidget(export_pdf_btn)
-        room_btn = QPushButton("Edit Room")
-        room_btn.clicked.connect(self.edit_room)
-        actions_layout.addWidget(room_btn)
         controls_layout.addWidget(actions_group)
 
         layout.addLayout(controls_layout)
@@ -136,19 +139,19 @@ class ClassTab(QWidget):
         left_layout = QVBoxLayout(left_widget)
         left_layout.addWidget(QLabel("Students:"))
 
-        btn_layout = QHBoxLayout()
+        btn_layout = QGridLayout()  # in one row, they would take a lot of space from the room
         add_btn = QPushButton("Add Student")
         add_btn.clicked.connect(self.add_student_dialog)
-        btn_layout.addWidget(add_btn)
+        btn_layout.addWidget(add_btn, 0, 0)
         edit_btn = QPushButton("Edit Student")
         edit_btn.clicked.connect(self.edit_student_dialog)
-        btn_layout.addWidget(edit_btn)
+        btn_layout.addWidget(edit_btn, 0, 1)
         remove_btn = QPushButton("Remove Student")
         remove_btn.clicked.connect(self.remove_student_dialog)
-        btn_layout.addWidget(remove_btn)
+        btn_layout.addWidget(remove_btn, 1, 0)
         remove_from_seating_btn = QPushButton("Remove from Seating Plan")
         remove_from_seating_btn.clicked.connect(self.remove_from_seating)
-        btn_layout.addWidget(remove_from_seating_btn)
+        btn_layout.addWidget(remove_from_seating_btn, 1, 1)
         left_layout.addLayout(btn_layout)
 
         self.student_list.itemClicked.connect(self.on_student_list_clicked)
@@ -158,15 +161,18 @@ class ClassTab(QWidget):
         left_layout.addWidget(self.student_list)
         main_splitter.addWidget(left_widget)
 
-        # Right: the room, in the middle of the space there is
-        floor = QWidget()
-        QVBoxLayout(floor).addWidget(self.room_widget, 0, Qt.AlignCenter)
-        self.scroll_area.setWidget(floor)
-        self.scroll_area.setWidgetResizable(True)
-        main_splitter.addWidget(self.scroll_area)
+        # Right: the room
+        self.view.seat_clicked.connect(self.seat_clicked)
+        self.view.floor_clicked.connect(self.clear_selection)
+        self.view.student_dropped.connect(self.drop_student)
+        self.view.remove_requested.connect(self.remove_student_from_seat)
+        self.view.changed.connect(self.take_over_room)
+        self.room_panel.mode_changed.connect(self.clear_selection)
+        main_splitter.addWidget(self.room_panel)
         main_splitter.setSizes([300, 700])
+        main_splitter.setStretchFactor(1, 1)  # a larger window gives its space to the room
 
-        layout.addWidget(main_splitter)
+        layout.addWidget(main_splitter, 1)
 
     def remove_from_seating(self):
         """Remove selected student from seating plan without removing from class."""
@@ -185,58 +191,40 @@ class ClassTab(QWidget):
 
     def remove_student_from_seat(self, row, col):
         """Empty this seat. The student stays in the class. Returns True if that is saved."""
-        student_id = self.seating_arrangement.pop((row, col), None)
+        seating = dict(self.seating_arrangement)
+        student_id = seating.pop((row, col), None)
         if student_id is None:
             return False
-        self.seat_widgets[(row, col)].assign_student(None)
-        saved = self.save_class_data()
+        saved = self.change_seating(seating)
         self.clear_selection()
         if saved:
-            self.show_status(f"Removed {self.students[student_id].get_full_name()} from seat {self.seat_widgets[(row, col)].number}.")
+            self.show_status(f"Removed {self.students[student_id].get_full_name()} from seat {self.seat_number((row, col))}.")
         return saved
 
     def find_seat(self, student_id):
         """The desk (row, col) of this student, or None without a seat."""
         return next((seat for seat, sid in self.seating_arrangement.items() if sid == student_id), None)
 
-    def edit_room(self):
-        """Let the user move, rotate, add and remove desks."""
-        names = {student_id: student.get_full_name() for student_id, student in self.students.items()}
-        editor = RoomEditor(self.room_size, self.desks, self.desk_angles, self.seating_arrangement, names, self.folder,
-                            self)
-        changed = editor.exec_() == QDialog.Accepted and editor.is_changed()
-        new_room = editor.get_room()
-        editor.deleteLater()
-        if not changed:
-            return
-        self.room_size, self.desks, self.desk_angles, self.seating_arrangement = new_room
-        self.rebuild_room()
-        if self.save_class_data():
-            self.show_status(f"The room has {len(self.desks)} desks now.")
+    def seat_number(self, desk):
+        """The number that the user sees. The desks are sorted."""
+        return self.desks.index(desk) + 1
 
-    def rebuild_room(self):
-        """Create all seats anew and seat the students again."""
-        logging.info(f"Creating {len(self.desks)} seats.")
-        for seat in self.seat_widgets.values():
-            seat.hide()  # Qt deletes them later
-            seat.deleteLater()
-        self.seat_widgets = {}
-        # Only the part of the room with desks in it, so that nobody has to scroll past an empty floor.
-        top, left, _, _ = room.box(self.desks, self.desk_angles)
-        for number, (row, col) in enumerate(self.desks, 1):
-            seat = SeatWidget(row, col, number, self.room_widget, self.desk_angles.get((row, col), 0))
-            seat.seat_clicked.connect(self.seat_clicked)
-            seat.student_dropped.connect(self.drop_student)
-            seat.remove_requested.connect(self.remove_student_from_seat)
-            # A seat at an angle is a larger widget with the same middle.
-            seat.move(round((col - left) * STEP_WIDTH + (WIDTH - seat.width()) / 2),
-                      round((row - top) * STEP_HEIGHT + (HEIGHT - seat.height()) / 2))
-            seat.show()  # needed for new seats in a room that is already visible
-            self.seat_widgets[(row, col)] = seat
-        depth, width = room.size(self.desks, self.desk_angles)
-        self.room_widget.setFixedSize(math.ceil(width * STEP_WIDTH), math.ceil(depth * STEP_HEIGHT))
-        self.apply_seating_arrangement()
+    def take_over_room(self):
+        """The user moved, rotated, added or removed desks on the canvas, or took a change back."""
+        self.room_size, self.desks, self.desk_angles, self.seating_arrangement = self.view.get_room()
         self.clear_selection()
+        self.save_class_data()
+
+    def change_seating(self, seating_arrangement):
+        """Seat the students like this: {desk: student_id}. Returns True if that is saved."""
+        self.view.remember()
+        self.seating_arrangement = seating_arrangement
+        self.show_seating()
+        return self.save_class_data()
+
+    def show_seating(self):
+        """Show the students at their desks. Also needed after a change of names or photos."""
+        self.view.show_seating(self.seating_arrangement)
 
     def on_student_list_clicked(self, item):
         """
@@ -252,14 +240,17 @@ class ClassTab(QWidget):
             self.clear_selection()
             return
 
+        # While desks are moved, a click on a seat would not place the student
+        self.room_panel.students_button.setChecked(True)
+
         # Set as selected for placement
         self.selected_student_id = student_id
 
         # Highlight the student's current seat if they're seated
         current_seat = self.find_seat(student_id)
-        self.highlight_seat(current_seat)
+        self.view.highlight(current_seat)
         if current_seat:
-            message = f"Selected {student.get_full_name()} (at seat {self.seat_widgets[current_seat].number}) — click a seat to move them"
+            message = f"Selected {student.get_full_name()} (at seat {self.seat_number(current_seat)}) — click a seat to move them"
         else:
             message = f"Selected {student.get_full_name()} (not seated) — click a seat to place them"
 
@@ -278,30 +269,23 @@ class ClassTab(QWidget):
         else:
             self.on_student_list_clicked(self.student_list.selectedItems()[0])
 
-    def apply_seating_arrangement(self):
-        """Show the seated students in their seats. Also needed after a change of names or photos."""
-        for seat, student_id in self.seating_arrangement.items():
-            self.seat_widgets[seat].assign_student(self.students[student_id])
-
     def seat_clicked(self, row, col):
         """Handle seat click: select, move, or swap students."""
-        seat_widget = self.seat_widgets[(row, col)]
+        clicked_id = self.seating_arrangement.get((row, col))
 
         if self.selected_student_id:
             # Already selected a student — move/swap
-            if seat_widget.student and seat_widget.student.student_id == self.selected_student_id:
-                self.clear_selection()
-            else:
+            if clicked_id != self.selected_student_id:
                 self.assign_student_to_seat(self.selected_student_id, row, col)
-                self.clear_selection()
+            self.clear_selection()
             return
 
-        if seat_widget.student:
+        if clicked_id:
             # Select the seated student
-            self.selected_student_id = seat_widget.student.student_id
-            self.highlight_seat((row, col))
+            self.selected_student_id = clicked_id
+            self.view.highlight((row, col))
             self.select_student_in_list(self.selected_student_id)
-            self.show_status(f"Selected {seat_widget.student.get_full_name()} — click another seat to move.")
+            self.show_status(f"Selected {self.students[clicked_id].get_full_name()} — click another seat to move.")
 
     def drop_student(self, student_id, row, col):
         """A student was dragged onto this seat."""
@@ -314,33 +298,19 @@ class ClassTab(QWidget):
         if student_id not in self.students or target_id == student_id:
             return
 
-        # Remove from current seat
-        current_pos = self.find_seat(student_id)
-        if current_pos:
-            del self.seating_arrangement[current_pos]
-            self.seat_widgets[current_pos].assign_student(None)
-
-        # Swap if target seat is occupied
-        if target_id and current_pos:
-            self.seating_arrangement[current_pos] = target_id
-            self.seat_widgets[current_pos].assign_student(self.students[target_id])
-        elif target_id:
-            del self.seating_arrangement[(row, col)]
-
-        # Assign to new seat
-        self.seating_arrangement[(row, col)] = student_id
-        self.seat_widgets[(row, col)].assign_student(self.students[student_id])
-        self.save_class_data()
-
-    def highlight_seat(self, position=None):
-        """Highlight the seat at this (row, col) and no other one."""
-        for pos, seat in self.seat_widgets.items():
-            seat.set_selected(pos == position)
+        seating = dict(self.seating_arrangement)
+        old_seat = self.find_seat(student_id)
+        if old_seat:
+            del seating[old_seat]
+            if target_id:
+                seating[old_seat] = target_id  # they swap places
+        seating[(row, col)] = student_id
+        self.change_seating(seating)
 
     def clear_selection(self):
         """Clear selected student and UI highlights."""
         self.selected_student_id = None
-        self.highlight_seat(None)
+        self.view.highlight(None)
         self.student_list.clearSelection()
         self.show_status("Ready")
 
@@ -399,7 +369,7 @@ class ClassTab(QWidget):
             updated.student_id = student_id
             self.students[student_id] = updated
             self.update_student_list()
-            self.apply_seating_arrangement()
+            self.show_seating()
             self.save_class_data()
 
     def remove_student_dialog(self):
@@ -419,8 +389,8 @@ class ClassTab(QWidget):
             seat = self.find_seat(student_id)
             if seat:
                 del self.seating_arrangement[seat]
-                self.seat_widgets[seat].assign_student(None)
             del self.students[student_id]
+            self.show_seating()
             self.update_student_list()
             self.save_class_data()
             self.refresh_welcome_tab()
@@ -471,7 +441,7 @@ class ClassTab(QWidget):
                     break
 
         if assigned:
-            self.apply_seating_arrangement()
+            self.show_seating()
             if not self.save_class_data():
                 return
             message = f"Assigned photos to {assigned} students."
@@ -522,22 +492,13 @@ class ClassTab(QWidget):
             reply = QMessageBox.question(
                 self, "Random Arrangement",
                 f"This replaces the current seating plan ({len(self.seating_arrangement)} students are seated). "
-                "It cannot be undone.\n\nContinue?",
+                "\"Undo\" brings it back.\n\nContinue?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No
             )
             if reply != QMessageBox.Yes:
                 return
 
-        self.seating_arrangement.clear()
-        for seat in self.seat_widgets.values():
-            seat.assign_student(None)
-
-        desks = random.sample(self.desks, len(students))
-        for sid, desk in zip(students, desks):
-            self.seating_arrangement[desk] = sid
-            self.seat_widgets[desk].assign_student(self.students[sid])
-
-        self.save_class_data()
+        self.change_seating(dict(zip(random.sample(self.desks, len(students)), students)))
         self.clear_selection()
         self.show_status(f"Randomly placed {len(students)} students.")
 
@@ -617,13 +578,13 @@ class ClassTab(QWidget):
 
         frame = QPen(Qt.black, 0.2 * mm)  # the normal pen is one dot wide, which is hardly visible
         margin = min(mm, cell_size * 0.04)
-        seats = {}  # {desk: PdfSeat}
+        seats = {}  # {desk: SeatLayout}
 
         for desk in self.desks:
             x = start_x + int((desk[1] - left) * cell_size / room.DESK)
             y = start_y + int((desk[0] - top) * cell_size / room.DESK)
             angle = self.desk_angles.get(desk, 0)
-            seats[desk] = PdfSeat(x + cell_size / 2, y + cell_size / 2, cell_size, angle, margin)
+            seats[desk] = SeatLayout(x + cell_size / 2, y + cell_size / 2, cell_size, angle, margin)
             painter.setPen(frame)
             if angle:
                 painter.save()
@@ -637,7 +598,7 @@ class ClassTab(QWidget):
         names, shapes, places = {}, {}, {}
         for desk, student_id in self.seating_arrangement.items():
             student = self.students[student_id]
-            names[desk] = student.get_name_for_pdf()
+            names[desk] = student.get_seat_name()
             photo = QPixmap(student.photo_path) if student.photo_path else QPixmap()
             if not photo.isNull():
                 shapes[desk] = photo.width() / photo.height()  # not the photo: all of them could fill the memory
@@ -748,15 +709,12 @@ class ClassTab(QWidget):
         if main_window:
             main_window.welcome_tab.refresh_recent_classes()
 
-    def eventFilter(self, obj, event):
-        """Clear selection when clicking outside seat widgets."""
-        if obj == self and event.type() == QEvent.MouseButtonPress:
-            if event.button() == Qt.LeftButton and self.selected_student_id:
-                clicked = self.childAt(event.pos())
-                while clicked:
-                    if isinstance(clicked, SeatWidget) or clicked in self.seat_widgets.values():
-                        return super().eventFilter(obj, event)
-                    clicked = clicked.parent()
-                self.clear_selection()
-                return True
-        return super().eventFilter(obj, event)
+    def mousePressEvent(self, event):
+        """A click beside the list and the room: nobody is selected any more."""
+        if event.button() == Qt.LeftButton and self.selected_student_id:
+            self.clear_selection()
+
+    def keyPressEvent(self, event):
+        """Keys that neither the list nor the canvas uses, whichever of them was clicked last."""
+        if not self.view.undo_or_redo(event):
+            super().keyPressEvent(event)

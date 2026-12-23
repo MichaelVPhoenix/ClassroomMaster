@@ -20,14 +20,14 @@ import class_storage
 import room
 from ClassTab import ClassTab
 from ImportClassDialog import ImportClassDialog
-from SeatWidget import SeatWidget
+from DeskItem import DeskItem
 from Student import Student
 from conftest import PROJECT, known_issue, make_class, read_rows, reopen, seats_on_disk, seats_on_screen, survives
 from test_class_tab import choose
 from test_html_parser import parse, students_by_class, table
 from test_main_window import class_data, home_entries, new_class, tab_names
 from test_pdf_export import export  # noqa: F401  (fixture)
-from test_room_editor import edit_room
+from test_room_view import edit_room, from_corner, painted
 
 
 def open_and_close(window, name="A"):
@@ -39,7 +39,7 @@ def open_and_close(window, name="A"):
 
 # KI-01
 def test_room_with_aisles_can_be_rebuilt():
-    assert survives("from test_room_editor import edit_room\n"
+    assert survives("from test_room_view import edit_room\n"
                     "make_class('A', aisle_after_cols=[1])\nw = MainWindow(); w.open_class('A')\n"
                     "tab = w.tab_widget.widget(1)\nready(); edit_room(tab, lambda view: view.add_desk())")
 
@@ -47,15 +47,15 @@ def test_room_with_aisles_can_be_rebuilt():
 # KI-09
 def test_right_click_remove_student():
     assert survives("make_class('A')\nw = MainWindow(); w.open_class('A')\n"
-                    "s = w.tab_widget.widget(1).seat_widgets[(0, 0)]\nready(); s.remove_student()")
+                    "ready(); w.tab_widget.widget(1).view.remove_requested.emit(0, 0)")
 
 
 # KI-10
 def test_dropping_text_on_a_seat():
     assert survives("from PyQt5.QtCore import *; from PyQt5.QtGui import *\n"
                     "make_class('A'); w = MainWindow(); w.open_class('A')\n"
-                    "s = w.tab_widget.widget(1).seat_widgets[(0, 0)]; m = QMimeData(); m.setText('hello')\n"
-                    "ready()\ns.dropEvent(QDropEvent(QPointF(5, 5), Qt.CopyAction, m, Qt.LeftButton, Qt.NoModifier))")
+                    "v = w.tab_widget.widget(1).view; m = QMimeData(); m.setText('hello')\n"
+                    "ready()\nv.dropEvent(QDropEvent(QPointF(v.mapFromScene(v.desks[0].sceneBoundingRect().center())), Qt.CopyAction, m, Qt.LeftButton, Qt.NoModifier))")
 
 
 # --- data loss -------------------------------------------------------------
@@ -175,7 +175,7 @@ def test_reimport_leaves_no_stale_seats(window):
 def test_reimport_leaves_no_old_aisles(window):
     make_class("A", aisle_after_cols=[1])
     window._create_imported_class("A", class_data("One", "Two"), 2, 4, show_success=False)
-    assert window.tab_widget.widget(1).desks == room.LAYOUTS["Rows"](2, 4)
+    assert from_corner(window.tab_widget.widget(1).desks) == room.LAYOUTS["Rows"](2, 4)
 
 
 # KI-16
@@ -213,18 +213,14 @@ def test_imported_photo_paths_do_not_depend_on_the_working_folder(tmp_path):
 
 
 # KI-23
-def test_long_name_fits_on_a_photo_seat(tmp_path):
+def test_long_name_fits_on_a_photo_seat():
     photo = QPixmap(80, 100)
     photo.fill(Qt.blue)
-    photo.save(str(tmp_path / "p.png"))
-    seat = SeatWidget(0, 0, 1)
-    seat.assign_student(Student("Christopher", "Montgomery", "Chris", str(tmp_path / "p.png"), "1"))
-    image = seat.pixmap().toImage()
-    # The name is drawn in the area (5, 91) to (112, 115) and cut off there, so its border must stay white.
-    border = [(x, y) for x in (5, 112) for y in range(91, 116)] + [(x, y) for x in range(5, 113) for y in (91, 115)]
-    assert {image.pixelColor(x, y).name() for x, y in border} == {"#ffffff"}, "the name is cut off"
-    inside = {image.pixelColor(x, y).name() for x in range(6, 112) for y in range(92, 115)}
-    assert len(inside) > 1, "there is no name"
+    desk = DeskItem((0, 0))
+    desk.assign_student("1", Student("Christopher", "Montgomery", "Chris", "", "1"), (photo, 0.8))
+    image, texts = painted(desk)
+    assert texts == [("Christopher Montgomery (Chris)", True)], "the name is cut off"
+    assert "#0000ff" in {image.pixelColor(100, y).name() for y in range(200)}, "there is no photo"
 
 
 # KI-24
