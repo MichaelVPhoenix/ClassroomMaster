@@ -4,12 +4,12 @@
 
 ## In short
 
-**New, on the branch `room-in-class-window`, not in `master` yet:** the room is now part of the class window.
+**New:** the room is now part of the class window.
 The "Edit Room" button and its window are gone. "Move: Students | Desks" above the room decides what dragging moves.
 There are now "Undo" and "Redo" (Ctrl+Z, Ctrl+Y) and a zoom.
 It is tested automatically, **not yet tried by hand**.
 
-`ClassroomMaster.exe` (here and in `dist/`) has all of this. It was built on 2026-12-23 at 17:34 from the code of this branch.
+`ClassroomMaster.exe` (here and in `dist/`) has all of this. It was built on 2026-12-23 at 17:34 from the code that is now in `master`.
 It was tried in a real window with made-up classes, with no errors in the log: HTML import, opening an old class, random arrangement,
 layout, room size, adding, moving and rotating desks, undo and redo, zoom, PDF and closing.
 The desk was dragged with mouse messages sent to the window. **A real mouse, and dragging students, are not yet tried in the `.exe`.**
@@ -36,8 +36,8 @@ Delete them when the new one has proved itself.
 
 | | |
 |---|---|
-| Last update on `master` | 2026-12-22 |
-| Tests | 547 pass, no expected failures (on the branch) |
+| Last update on `master` | 2026-12-23 |
+| Tests | 547 pass, no expected failures |
 | Open bugs | none known, see [KNOWN_ISSUES.md](KNOWN_ISSUES.md) |
 
 ## Is the data safe?
@@ -105,16 +105,15 @@ Excel removes leading zeros from student IDs ("00123" becomes "123"). The app no
 
 1. Export one of your classes to PDF and print it, to check the names.
 2. Try the new class window with a real mouse: both "Move" modes, rotating, room size, Undo and Redo, zoom, drag and drop, and the PDF page window.
-3. Then merge the branch into `master`.
-4. Try the new questions: change a class file in Excel, then drag a student onto a seat and answer "No".
-5. Load classes directly from iSAMS: see [ISAMS_PLAN.md](ISAMS_PLAN.md). First send the questions in it to the school's iSAMS administrator.
+3. Try the new questions: change a class file in Excel, then drag a student onto a seat and answer "No".
+4. Load classes directly from iSAMS: see [ISAMS_PLAN.md](ISAMS_PLAN.md). First send the questions in it to the school's iSAMS administrator.
 
 ## Recent changes
 
 Newest first. The `docs-updater` agent adds a line after each update.
 
 - 2026-12-23: `.exe` with the room in the class window built and put in place. Tried in a real window with made-up classes, no errors in the log. No code changed.
-- 2026-12-23: The room is part of the class window. "Edit Room" is gone. Undo, Redo and zoom added. On the branch `room-in-class-window`. 547 tests pass.
+- 2026-12-23: The room is part of the class window. "Edit Room" is gone. Undo, Redo and zoom added. 547 tests pass.
 - 2026-12-22: `.exe` with the larger names in the PDF built and put in place. Tried in a real window with made-up students: import, an old class with room change and PDF, rotated desks with photos and PDF. No app code changed.
 - 2026-12-22: Names in the PDF are larger and placed better, also in rotated desks. New file `pdf_seat.py`. 497 tests pass.
 - 2026-12-22: `.exe` with rotating built and put in place. Tried in a real window with made-up students: import, opening an old class and one with rotated desks, rotating with button and key, PDF. The `.exe` before it refuses a class with rotated desks and leaves its files alone. Both `classes` folders backed up first. No app code changed.
