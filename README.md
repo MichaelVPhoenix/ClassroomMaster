@@ -15,14 +15,22 @@ ClassroomMaster Desktop is a PyQt5-based application designed to help educators 
 - Save and load class data automatically
 - Rename classes with validation for file system compatibility
 - Import classes from HTML files (with BeautifulSoup4 parsing)
+- Create a class from an Excel spreadsheet ("New Class from Excel")
 - Delete classes with confirmation dialogs
 
 ### Student Management
-- Add students with name, surname, and preferred name fields
+- Add students with name, surname, and preferred name fields. One of the three is enough
 - Upload and assign individual student photos
 - Auto-assign photos from folder based on name matching
 - Edit existing student information
 - Remove students with automatic seat cleanup
+
+### Students in Excel
+- "Open Spreadsheet" in a class writes `students.xlsx` into the class folder and opens it in Excel
+- Save it in Excel and go back to the app. It lists the new, changed and removed students and asks before changing the class
+- "New Class from Excel" (Home tab or File menu) takes an empty form from the app, or your own filled-in list
+- Columns: Name, Surname, Preferred Name, Photo Path (optional) and Student ID. Similar titles, such as Forename, are understood
+- Leave "Student ID" as it is in an existing spreadsheet
 
 ### Seating Arrangements
 - Drag a student from the list or from another seat onto a seat
@@ -76,11 +84,13 @@ The room is part of the class window. "Move: Students | Desks" above it decides 
 - **ClassTab**: Main workspace for individual class management
 - **StudentDialog**: Modal form for adding/editing student details
 - **HTMLClassParser**: Utility for importing data from HTML files
+- **spreadsheet**: Writes, reads and compares the Excel file of a class
 
 ### Data Storage
 - **settings.json**: Class name, photo folder and room size
 - **students.csv**: Student records with all personal information
 - **seating_arrangement.csv**: One line per desk: its place, the student who sits there, if any, and its angle (only in classes that need it)
+- **students.xlsx**: The students in Excel, only after "Open Spreadsheet"
 
 ### File Organization
 ```
@@ -98,6 +108,7 @@ project_root/
 ├── *Dialog.py               # Dialogs
 ├── class_storage.py         # Reads and writes classes
 ├── html_parser.py           # HTML import
+├── spreadsheet.py           # The Excel file with the students
 ├── tests/                   # Automatic tests
 ├── docs/                    # Status, structure, known issues
 ├── .claude/                 # Agents and hook that check every update
@@ -115,7 +126,7 @@ py -3.11 -m venv .venv
 .venv\Scripts\python.exe ClassroomMaster.py
 ```
 
-`requirements.txt` holds what the app needs (PyQt5, beautifulsoup4). `requirements-dev.txt` adds pytest.
+`requirements.txt` holds what the app needs (PyQt5, beautifulsoup4, openpyxl). Run the install line again if you set up `.venv` before. Opening the spreadsheet needs Excel or another program that opens `.xlsx` files. `requirements-dev.txt` adds pytest.
 
 A `ClassroomMaster.exe` does not change when the code does. Build it again after changes (settings: `ClassroomMaster.spec`):
 
@@ -143,8 +154,8 @@ Tests use made-up students in temporary folders. "xfailed" means a [known bug](d
 ## Usage Workflow
 
 1. **Launch Application**: Run ClassroomMaster.py
-2. **Create Class**: Use "Create New Class" with a number of rows and columns
-3. **Add Students**: Input student details and photos via dialog forms
+2. **Create Class**: Use "Create New Class" with a number of rows and columns, or "New Class from Excel"
+3. **Add Students**: Input student details and photos via dialog forms, or all at once with "Open Spreadsheet"
 4. **Assign Seats**: Drag a student onto a seat, or click the student and then the seat
 5. **Arrange**: Click "Desks" to set up the desks, then "Students" to place students by hand or at random
 6. **Export Results**: Generate PDF seating plans for printing

@@ -10,12 +10,15 @@ class Student:
         self.student_id = student_id or f"{name}_{surname}_{uuid.uuid4().hex[:8]}"
 
     def get_full_name(self):
-        return f"{self.name} {self.surname}" + (f" ({self.preferred_name})" if self.preferred_name.strip() else "")
+        name = f"{self.name} {self.surname}".strip()
+        if not self.preferred_name.strip():
+            return name
+        return f"{name} ({self.preferred_name})" if name else self.preferred_name
 
     def get_seat_name(self):
         """The full name, without a preferred name that only repeats the first name. That leaves space for larger letters."""
         if self.preferred_name.strip().casefold() == self.name.strip().casefold():
-            return f"{self.name} {self.surname}"
+            return f"{self.name} {self.surname}".strip()
         return self.get_full_name()
 
     def to_dict(self):

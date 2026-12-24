@@ -11,6 +11,7 @@ from PyQt5.QtWidgets import (
 )
 import class_storage
 import room
+import spreadsheet
 from DeskItem import drag_student
 from PdfDialog import LARGEST_SEATS, ORIENTATIONS, PAPERS, PdfDialog
 from RoomPanel import RoomPanel
@@ -65,6 +66,12 @@ class ClassTab(QWidget):
         self.seating_arrangement = data.seating_arrangement  # {desk: student_id}
         self.ignored_seats = data.ignored_seats  # texts for the seats that could not be read
         self.photo_folder_path = data.photo_folder_path
+        # The Excel file with the students, see spreadsheet.py. Another mark means that it was saved in Excel.
+        # "mark": of the content that the class already has, or that the user refused
+        # "rows": what the file held when the app last wrote it or took it over, see spreadsheet.compare(). None if unknown
+        self.spreadsheet = data.spreadsheet if spreadsheet.is_known(data.spreadsheet) else {"mark": "", "rows": None}
+        self.reported_mark = None  # of a content with a mistake that the user knows about
+        self.postponed_mark = None  # of a content that waits until the class can be saved again
         self.student_list = StudentList()
         self.photo_path_label = QLabel(
             f"Folder: {self.photo_folder_path}" if self.photo_folder_path else "No folder selected")
@@ -152,6 +159,10 @@ class ClassTab(QWidget):
         remove_from_seating_btn = QPushButton("Remove from Seating Plan")
         remove_from_seating_btn.clicked.connect(self.remove_from_seating)
         btn_layout.addWidget(remove_from_seating_btn, 1, 1)
+        spreadsheet_btn = QPushButton("Open Spreadsheet")
+        spreadsheet_btn.setToolTip("See and change the students of this class in Excel")
+        spreadsheet_btn.clicked.connect(self.open_spreadsheet)
+        btn_layout.addWidget(spreadsheet_btn, 2, 0, 1, 2)
         left_layout.addLayout(btn_layout)
 
         self.student_list.itemClicked.connect(self.on_student_list_clicked)
@@ -395,6 +406,182 @@ class ClassTab(QWidget):
             self.save_class_data()
             self.refresh_welcome_tab()
 
+    # --- the spreadsheet ---
+
+    def spreadsheet_file(self):
+        return self.folder / spreadsheet.FILE_NAME
+
+    def open_spreadsheet(self):
+        """Open the students of this class in Excel. The file is created or brought up to date first."""
+        file = self.spreadsheet_file()
+        try:
+            self.postponed_mark = None
+            if not self.check_spreadsheet():  # what was typed there and not taken over yet would be lost
+                return
+            # Files that another program changed must be noticed before the students here are written anywhere.
+            if not self.save_class_data() or self.files_kept:
+                return
+            content = file.read_bytes() if file.exists() else None
+            if content is not None and spreadsheet.mark(content) == self.reported_mark:
+                students_differ = differs = self.may_replace_spreadsheet()
+            else:
+                students_differ, differs, unused = self.compare_with_class(content)
+                if unused:
+                    differs = students_differ and self.may_lose(unused)
+            if differs:
+                try:
+                    content = spreadsheet.write(self.students.values(), self.class_name)
+                    spreadsheet.save(file, content)
+                    self.spreadsheet = {"mark": spreadsheet.mark(content),
+                                        "rows": spreadsheet.as_rows(self.students, self.folder)}
+                except PermissionError:
+                    logging.warning("The spreadsheet cannot be replaced", exc_info=True)
+                    if students_differ:
+                        QMessageBox.warning(self, "Spreadsheet Still Open", "The spreadsheet of this class is still open "
+                                            "in Excel, and the latest changes made here are not in it.\n\n"
+                                            "Please close it there and then click \"Open Spreadsheet\" again.")
+                        return
+            if not self.save_class_data() or self.files_kept:
+                return
+            spreadsheet.start(file)
+            self.show_status("Change the students in Excel and save the file there. Then come back to this window.")
+        except Exception as e:
+            logging.error("Opening the spreadsheet failed", exc_info=True)
+            QMessageBox.critical(self, "Spreadsheet Not Opened", str(e))
+
+    def may_replace_spreadsheet(self):
+        """The spreadsheet has a mistake that the user knows about. May it be written again?"""
+        reply = QMessageBox.question(
+            self, "Spreadsheet With a Mistake",
+            "The app cannot use the spreadsheet as it was saved last.\n\nReplace it with a new one that holds the "
+            "students of the class as they are shown here? What was typed there is lost then.\n\n"
+            "If you choose No, it opens as it is, so that you can correct it.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        return reply == QMessageBox.Yes
+
+    def may_lose(self, unused):
+        """The spreadsheet holds something of the user's own. May it be written again without that?"""
+        reply = QMessageBox.question(
+            self, "Replace Spreadsheet",
+            "The latest changes made here are not in the spreadsheet of this class yet. To add them, the app has to write "
+            f"it again. That removes what you added there yourself:\n\n{spreadsheet.short_list(unused)}\n\n"
+            "Write it again? If you choose No, it opens as it is, without the latest changes.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        return reply == QMessageBox.Yes
+
+    def compare_with_class(self, content):
+        """Compare the spreadsheet with the class. Returns three things:
+
+        - Does it hold other students than the class?
+        - Does it differ at all? Also True if only the IDs differ
+        - Texts for what it holds besides the students, see spreadsheet.Content
+        """
+        if content is None:
+            return True, True, []
+        try:
+            found = spreadsheet.read(content, self.folder)
+        except spreadsheet.SpreadsheetError:
+            return True, True, []
+        rows = found.rows
+        current = spreadsheet.as_rows(self.students, self.folder)
+        changes = spreadsheet.compare(current, current, rows)
+        if changes:
+            return True, True, found.unused
+        self.spreadsheet = {"mark": spreadsheet.mark(content),
+                            "rows": [self.known_row(row, student_id) for row, student_id in zip(rows, changes.ids)]}
+        return False, any(row["id"] != row["student_id"] for row in self.spreadsheet["rows"]), found.unused
+
+    @staticmethod
+    def known_row(row, student_id):
+        return {**dict.fromkeys(spreadsheet.FIELDS, ""), **row, "id": student_id}
+
+    def check_spreadsheet(self):
+        """If the spreadsheet was saved in Excel since the app last knew it, take over the changes after a question.
+
+        Returns False if the class could not be saved. The user knows it then.
+        """
+        try:
+            content = self.spreadsheet_file().read_bytes()
+        except OSError:  # there is none yet, or Excel is just saving it
+            return True
+        mark = spreadsheet.mark(content)
+        if mark in (self.spreadsheet["mark"], self.reported_mark, self.postponed_mark):
+            return True
+        # If another program changed the files of the class too, that comes first: the students here are old then.
+        if self.are_files_changed() and (not self.save_class_data() or self.files_kept):
+            # Otherwise the same message would come again as soon as it is closed, because this window is active again then.
+            self.postponed_mark = mark
+            return False
+        current, before = spreadsheet.as_rows(self.students, self.folder), self.spreadsheet["rows"]
+        try:
+            rows = spreadsheet.read(content, self.folder).rows
+            if not rows and self.students:
+                raise spreadsheet.SpreadsheetError("There are no students in it.")
+            changes = spreadsheet.compare(current, current if before is None else before, rows)
+        except Exception as e:
+            logging.warning("The changed spreadsheet cannot be used", exc_info=True)
+            self.reported_mark = mark
+            QMessageBox.warning(self, "Spreadsheet Not Used",
+                                f"The spreadsheet of class '{self.class_name}' was changed, but cannot be used:\n\n{e}"
+                                "\n\nThe class stays as it is.")
+            return True
+        if changes and not self.may_take_over(changes, is_unclear=before is None):
+            self.spreadsheet = {"mark": mark, "rows": before}  # do not ask again about the same content
+            return self.save_class_data() and not self.files_kept
+        if changes.other_ids:
+            names = [self.students[student_id].get_full_name() for student_id in changes.other_ids]
+            QMessageBox.information(self, "Student IDs Stay", "The app does not take over other IDs for students who are "
+                                    f"already in the class: {spreadsheet.short_list(names)}")
+        return self.take_over(changes, rows, mark)
+
+    def may_take_over(self, changes, is_unclear):
+        """Show the user what was changed in the spreadsheet. May the class be changed like that?
+
+        is_unclear: the app does not know what the file held before. So a difference can also come from the class.
+        """
+        beginning = (f"The spreadsheet of class '{self.class_name}' differs from the class. The app does not know which of "
+                     "them is newer. With the spreadsheet, the class would change like this:" if is_unclear else
+                     f"The spreadsheet of class '{self.class_name}' was changed:")
+        reply = QMessageBox.question(
+            self, "Spreadsheet Changed",
+            f"{beginning}\n\n{spreadsheet.describe(changes, self.students)}\n\n"
+            "Change the class like this? If you choose No, the class stays as it is, and the next "
+            "\"Open Spreadsheet\" writes its students into the spreadsheet again.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No if changes.removed or is_unclear else QMessageBox.Yes)
+        return reply == QMessageBox.Yes
+
+    def take_over(self, changes, rows, mark):
+        """Change the class as the spreadsheet was changed, and remember what the file holds now.
+
+        Returns False if the class could not be saved. The user knows it then.
+        """
+        touched = [self.students[student_id] for student_id, new in changes.changed.items() if "photo_path" in new]
+        for student_id, new in changes.changed.items():
+            for name, text in new.items():
+                setattr(self.students[student_id], name, text)
+        for student_id in changes.removed:
+            del self.students[student_id]
+        ids = list(changes.ids)
+        for i, row in changes.added.items():
+            touched.append(spreadsheet.add_student(self.students, row))
+            ids[i] = touched[-1].student_id
+        self.spreadsheet = {"mark": mark, "rows": [self.known_row(row, student_id) for row, student_id in zip(rows, ids)]}
+        if not changes:
+            return self.save_class_data() and not self.files_kept
+        self.seating_arrangement = {desk: student_id for desk, student_id in self.seating_arrangement.items()
+                                    if student_id in self.students}
+        self.show_seating()
+        self.update_student_list()
+        saved = self.save_class_data() and not self.files_kept
+        self.refresh_welcome_tab()
+        if saved:
+            self.show_status("Took over the students from the spreadsheet.")
+            missing = spreadsheet.missing_photos(touched)
+            if missing:
+                QMessageBox.information(self, "Photos Not Found", missing.strip())
+        return saved
+
     def update_student_list(self):
         """Update student list sorted by full name. Nobody is selected afterwards."""
         self.student_list.clear()
@@ -637,6 +824,7 @@ class ClassTab(QWidget):
                 room_size=self.room_size,
                 angles=self.desk_angles,
                 photo_folder_path=self.photo_folder_path,
+                spreadsheet=self.spreadsheet if self.spreadsheet["mark"] else None,
                 students=self.students,
                 seating_arrangement=self.seating_arrangement,
             )
@@ -648,11 +836,20 @@ class ClassTab(QWidget):
                     return nothing_new_here
             class_storage.save(self.folder, data, self.known_files)
             self.saved_contents = contents
+            self.postponed_mark = None
             return True
         except Exception as e:
             logging.error(f"Save failed: {e}", exc_info=True)
             QMessageBox.critical(self, "Save Error", f"Class '{self.class_name}' could not be saved:\n\n{e}")
             return False
+
+    def are_files_changed(self):
+        """Did another program change the files of this class? Also True if they cannot be read."""
+        try:
+            return class_storage.read_files(self.folder) != self.known_files
+        except OSError:
+            logging.warning(f"The files in {self.folder} cannot be read.", exc_info=True)
+            return True
 
     def may_replace_changed_files(self, nothing_new_here):
         """Another program, such as Excel, changed the files of this class. May they be replaced?

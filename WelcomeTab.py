@@ -100,6 +100,14 @@ class WelcomeTab(QWidget):
         )
         layout.addWidget(import_btn)
 
+        # New class from a spreadsheet
+        excel_btn = self._create_action_button(
+            "📊 New Class from Excel",
+            self.main_window.new_class_from_excel,
+            "#16a085"
+        )
+        layout.addWidget(excel_btn)
+
         layout.addStretch()
         return widget
 

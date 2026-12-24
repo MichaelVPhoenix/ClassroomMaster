@@ -52,6 +52,7 @@ class ClassData:
     seating_arrangement: dict = field(default_factory=dict)  # {desk: student_id}
     room_size: tuple = None                                  # (depth, width) of the floor, None before it is chosen
     angles: dict = field(default_factory=dict)               # {desk: angle} of the desks that do not stand straight
+    spreadsheet: dict = None                                 # what the app knows about its Excel file, see ClassTab
     ignored_seats: list = field(default_factory=list)        # not saved: texts for the seats load() had to leave out
 
 
@@ -209,6 +210,7 @@ def load(folder):
         room_size=_room_size(settings.get('room_size')),
         angles=angles,
         photo_folder_path=str(settings.get('photo_folder_path') or ''),
+        spreadsheet=settings.get('spreadsheet'),
         students=students,
         seating_arrangement=seating_arrangement,
         ignored_seats=ignored_seats,
@@ -391,6 +393,8 @@ def file_contents(data):
         'room_size': data.room_size,
         'photo_folder_path': data.photo_folder_path,
     }
+    if data.spreadsheet:
+        settings['spreadsheet'] = data.spreadsheet
     students = [[student.to_dict()[column] for column in STUDENT_COLUMNS] for student in data.students.values()]
     seats = [[*desk, data.seating_arrangement.get(desk, '')] for desk in sorted(data.desks)]
     seat_columns = SEAT_COLUMNS
@@ -416,10 +420,7 @@ def save(folder, data, known_files=None):
     new_files = {name: folder / f"{name}.tmp" for name in contents}
     try:
         for name, content in contents.items():
-            with open(new_files[name], 'wb') as f:
-                f.write(content)
-                f.flush()
-                os.fsync(f.fileno())  # really on the disk, in case the power fails
+            _write(new_files[name], content)
         for name, new_file in new_files.items():
             _replace(new_file, folder / name)
             if known_files is not None:
@@ -428,6 +429,24 @@ def save(folder, data, known_files=None):
         for new_file in new_files.values():
             with contextlib.suppress(OSError):
                 new_file.unlink(missing_ok=True)
+
+
+def replace_file(file, content):
+    """Write one file. The old one stays until the new one is complete."""
+    new_file = file.with_name(f"{file.name}.tmp")
+    try:
+        _write(new_file, content)
+        _replace(new_file, file)
+    finally:
+        with contextlib.suppress(OSError):
+            new_file.unlink(missing_ok=True)
+
+
+def _write(file, content):
+    with open(file, 'wb') as f:
+        f.write(content)
+        f.flush()
+        os.fsync(f.fileno())  # really on the disk, in case the power fails
 
 
 def _csv_text(header, lines):

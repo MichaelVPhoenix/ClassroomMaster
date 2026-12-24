@@ -25,6 +25,7 @@ from PyQt5.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QM
 
 import class_storage
 import room
+import spreadsheet
 from PdfDialog import PdfDialog
 
 PROJECT = Path(__file__).resolve().parent.parent
@@ -105,6 +106,7 @@ class Dialogs:
         self.folder = ""
         self.pdf_page = ("Portrait", "A4")  # None for "Cancel"
         self.pdf_pages_offered = []         # what the page window showed when it opened
+        self.opened = []                    # files that would have been opened in Excel
 
     def kinds(self):
         return [kind for kind, _, _ in self.shown]
@@ -134,12 +136,22 @@ def dialogs(tmp_path, monkeypatch):
         dialog.paper_box.setCurrentText(d.pdf_page[1])
         return QDialog.Accepted
     monkeypatch.setattr(PdfDialog, "exec_", choose_page)
+    monkeypatch.setattr(spreadsheet, "start", d.opened.append)
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: d.text))
     monkeypatch.setattr(QInputDialog, "getItem", staticmethod(lambda *a, **k: d.item))
     monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (d.open_file, "")))
     monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (d.save_file, "")))
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: d.folder))
     return d
+
+
+_start = spreadsheet.start
+
+
+@pytest.fixture
+def real_start():
+    """spreadsheet.start(), which the tests otherwise replace. Replace os.startfile() before calling it."""
+    return _start
 
 
 @pytest.fixture(autouse=True)

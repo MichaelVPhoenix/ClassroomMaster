@@ -123,7 +123,7 @@ class StudentDialog(QDialog):
         )
 
     def accept(self):
-        if not self.name_edit.text().strip() and not self.surname_edit.text().strip():
-            QMessageBox.warning(self, "Warning", "Please enter at least a name or surname.")
+        if not any(field.text().strip() for field in (self.name_edit, self.surname_edit, self.preferred_name_edit)):
+            QMessageBox.warning(self, "Warning", "Please enter at least a name, a surname or a preferred name.")
             return
         super().accept()

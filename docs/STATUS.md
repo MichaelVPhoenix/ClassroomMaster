@@ -1,15 +1,19 @@
 # Project status
 
-**Last updated:** 2026-12-23
+**Last updated:** 2026-12-24
 
 ## In short
 
-**New:** the room is now part of the class window.
+**Newest: classes from Excel.** "New Class from Excel" makes a class from a spreadsheet, and "Open Spreadsheet" lets you change the students of any class in Excel.
+It is in `master` and in `ClassroomMaster.exe`.
+It is tested automatically and was checked with the real Excel and made-up students.
+
+**Also new:** the room is now part of the class window.
 The "Edit Room" button and its window are gone. "Move: Students | Desks" above the room decides what dragging moves.
 There are now "Undo" and "Redo" (Ctrl+Z, Ctrl+Y) and a zoom.
 It is tested automatically, **not yet tried by hand**.
 
-`ClassroomMaster.exe` (here and in `dist/`) has all of this. It was built on 2026-12-23 at 17:34 from the code that is now in `master`.
+`ClassroomMaster.exe` (here and in `dist/`) has all of this. It was built on 2026-12-24 at 01:05 from the code that is now in `master`.
 It was tried in a real window with made-up classes, with no errors in the log: HTML import, opening an old class, random arrangement,
 layout, room size, adding, moving and rotating desks, undo and redo, zoom, PDF and closing.
 The desk was dragged with mouse messages sent to the window. **A real mouse, and dragging students, are not yet tried in the `.exe`.**
@@ -21,13 +25,14 @@ After that, older versions cannot open some or all classes. To go back, use a pr
 
 | Program | What it cannot open | Classes from just before the next version |
 |---|---|---|
+| `ClassroomMaster_old_2026-12-23_17-34.exe` (no Excel) | none, but it forgets what the app knew about a spreadsheet | not needed |
 | `ClassroomMaster_old_2026-12-22_23-20.exe` ("Edit Room" window) | none, the format is the same | not needed |
 | `ClassroomMaster_old_2026-12-22_22-40.exe` (smaller names in the PDF) | none, the format is the same | not needed |
 | `ClassroomMaster_old_2026-12-22_21-43.exe` (no rotating) | classes with a rotated desk, or one between two steps | `classes_backup_2026-12-22_22-45` |
 | `ClassroomMaster_old_2026-12-22.exe` (no room editor) | all classes in the new format | `classes_backup_2026-12-22` |
 
 The last two show an error then and change nothing. Changes made after a backup are not in it.
-`dist/classes` was also backed up before the latest `.exe`, as `dist/classes_backup_2026-12-23_17-37`.
+`dist/classes` was also backed up before the last two `.exe` files, as `dist/classes_backup_2026-12-23_17-37` and `dist/classes_backup_2026-12-24_01-06`.
 
 **Do not start `ClassroomMaster_old_2025-09-03.exe`.** Those are backups of the old version, with all the old bugs.
 They must never open a converted class. From reading their code (not tried): they do not refuse it,
@@ -37,7 +42,7 @@ Delete them when the new one has proved itself.
 | | |
 |---|---|
 | Last update on `master` | 2026-12-23 |
-| Tests | 547 pass, no expected failures |
+| Tests | 652 pass, no failures (with the Excel feature) |
 | Open bugs | none known, see [KNOWN_ISSUES.md](KNOWN_ISSUES.md) |
 
 ## Is the data safe?
@@ -51,6 +56,8 @@ Much safer than before, when running from the code:
 - Files of an open class that Excel changed are not overwritten silently. If you did nothing new in the app, the class is loaded again. Otherwise the app asks, and "No" keeps the files.
 - The app notices such changes only when it saves. An open tab does not show your Excel edits at once.
 - An import in which no student name can be read is refused.
+- The spreadsheet `students.xlsx` of a class changes nothing on its own. After you save it in Excel, the app lists the new, changed and removed students. "No" leaves the class as it is.
+- The spreadsheet holds real names and photo paths. `.gitignore` keeps `*.xlsx` and `*.xlsm` out of git. An empty form that you save elsewhere, for example in Documents, holds real names once you fill it in.
 
 Excel removes leading zeros from student IDs ("00123" becomes "123"). The app now handles this:
 
@@ -64,7 +71,9 @@ Excel removes leading zeros from student IDs ("00123" becomes "123"). The app no
 | Feature | State |
 |---|---|
 | Create, open, rename, delete classes | Works. If a file of the class is open in Excel, nothing is deleted and you are told why |
-| Add, edit, remove students | Works |
+| Add, edit, remove students | Works. A student needs only one of name, surname or preferred name |
+| New class from Excel | New. Home tab or File menu. Create an empty spreadsheet or choose a filled-in one, then name the class. Columns: Name, Surname, Preferred Name, Photo Path (optional), Student ID. Similar titles from school lists are understood. Tested automatically |
+| Open Spreadsheet | New. In every class, also imported and older ones. Writes `students.xlsx` into the class folder, or brings it up to date, and opens it. Saved changes are listed with one question when you come back. Students keep seats and photos, also in sorted or pasted lists. Tested automatically, and with the real Excel 16 and made-up students. **Not in the `.exe`** |
 | Seat by clicking, swap, unseat (button or right-click) | Works |
 | Drag and drop | Tested with simulated mouse events, **not yet with a real mouse** |
 | Random arrangement | Works, asks before replacing a seating plan |
@@ -84,6 +93,11 @@ Excel removes leading zeros from student IDs ("00123" becomes "123"). The app no
 
 ## Good to know
 
+- Spreadsheet: leave the column "Student ID" as it is. If a row has no ID, clearing its photo path or preferred name can be ignored.
+- Spreadsheet: a student typed over another with the same first name or surname counts as a correction and keeps the seat. The question shows "old name → new name", so read it.
+- Spreadsheet: if you added columns or sheets of your own, the app asks before writing the file again without them.
+- Spreadsheet: while Excel has the file open, the app cannot bring it up to date. Close it in Excel and click "Open Spreadsheet" again. Changes you save there are still read.
+- An older `.exe` that saves a class forgets what the app knew about its spreadsheet. If the two then differ, the new version says it does not know which is newer, and "No" is preselected.
 - Classes and the log are now kept next to the program, however it is started. So the `.exe` here and the one in `dist/` show different classes. If you move the program folder, you may have to assign photos again.
 - Classes imported earlier keep their old names. Some imported names are now different (they are correct now), so importing such a class again creates a second class beside the old one.
 - Seats on the screen are now square, as in the PDF.
@@ -95,7 +109,7 @@ Excel removes leading zeros from student IDs ("00123" becomes "123"). The app no
 - One desk far from the others makes all seats in the PDF smaller, because the page covers the whole distance.
 - The page choice for the PDF is remembered while the class tab is open. It is not saved.
 - A trial run of the real program with made-up students (not shown on screen) went through without errors in the log. That was before the latest fixes (KI-41 to KI-49) and before desks could be placed freely.
-- Checked with the new code: all 6 saved classes open completely. They were opened with saving switched off, and no file changed.
+- Checked with the Excel feature: all 6 saved classes open with all students and seats. They were opened read-only, and no file changed.
 - A class saved without a room size gets one when it is opened, with free space around the desks. It is written with the next save, which includes closing the class.
 - The window needs at least 849 pixels in width.
 - Speed, measured with made-up data: opening 30 students with large photos takes 3.4 seconds. Moving a student or a desk step takes about 16 ms or less. With 400 desks some steps take 0.1 to 0.45 seconds.
@@ -103,15 +117,18 @@ Excel removes leading zeros from student IDs ("00123" becomes "123"). The app no
 
 ## Next steps
 
-1. Export one of your classes to PDF and print it, to check the names.
-2. Try the new class window with a real mouse: both "Move" modes, rotating, room size, Undo and Redo, zoom, drag and drop, and the PDF page window.
-3. Try the new questions: change a class file in Excel, then drag a student onto a seat and answer "No".
-4. Load classes directly from iSAMS: see [ISAMS_PLAN.md](ISAMS_PLAN.md). First send the questions in it to the school's iSAMS administrator.
+1. Try "Open Spreadsheet" and "New Class from Excel" yourself.
+2. Export one of your classes to PDF and print it, to check the names.
+3. Try the new class window with a real mouse: both "Move" modes, rotating, room size, Undo and Redo, zoom, drag and drop, and the PDF page window.
+4. Try the new questions: change a class file in Excel, then drag a student onto a seat and answer "No".
+5. Load classes directly from iSAMS: see [ISAMS_PLAN.md](ISAMS_PLAN.md). First send the questions in it to the school's iSAMS administrator.
 
 ## Recent changes
 
 Newest first. The `docs-updater` agent adds a line after each update.
 
+- 2026-12-24: `.exe` with classes from Excel built and put in place. Tried in a real window with made-up students: a new class from a spreadsheet, Open Spreadsheet, changes saved in the real Excel and taken over, import, desks, PDF. No code changed.
+- 2026-12-24: Classes from Excel added: "New Class from Excel" and "Open Spreadsheet". New files `spreadsheet.py` and `ExcelClassDialog.py`, new dependency `openpyxl`. 652 tests pass.
 - 2026-12-23: `.exe` with the room in the class window built and put in place. Tried in a real window with made-up classes, no errors in the log. No code changed.
 - 2026-12-23: The room is part of the class window. "Edit Room" is gone. Undo, Redo and zoom added. 547 tests pass.
 - 2026-12-22: `.exe` with the larger names in the PDF built and put in place. Tried in a real window with made-up students: import, an old class with room change and PDF, rotated desks with photos and PDF. No app code changed.
@@ -125,5 +142,3 @@ Newest first. The `docs-updater` agent adds a line after each update.
 - 2026-12-22: KI-41 to KI-49 fixed. No known open bugs. 313 tests pass.
 - 2026-12-22: KI-38, KI-39 and KI-40 fixed. KI-49 found. 275 tests pass, 10 expected failures.
 - 2026-12-22: KI-01 to KI-37 fixed. Drag and drop added, aisles finished, new `class_storage.py`. KI-38 to KI-48 found. 245 tests pass, 12 expected failures.
-- 2026-12-22: Aisles checked again. 7 tests added, KI-36 and KI-37 found, KI-01, KI-03 and KI-13 reach further than first noted. No app code changed.
-- 2026-12-22: First full code review, 108 tests, three checking agents with a hook, this documentation, `.gitignore` for pupils' data, requirements files. No app code changed.

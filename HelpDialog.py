@@ -90,6 +90,27 @@ class HelpDialog(QDialog):
                 <li><strong>Repeat</strong> for all students in your class</li>
             </ol>
 
+            <h2>Students in Excel</h2>
+            <p>You can type or paste all students of a class at once in Excel.</p>
+            <p><strong>A new class:</strong></p>
+            <ol>
+                <li><strong>Click "New Class from Excel"</strong> on the Home tab</li>
+                <li><strong>Click "Create Empty Spreadsheet"</strong>, and type or paste your students in Excel, one per row</li>
+                <li><strong>Save the file in Excel</strong>, go back to the app and click "Create Class"</li>
+            </ol>
+            <p><strong>A class that you already have</strong>, also one imported from HTML:</p>
+            <ol>
+                <li><strong>Click "Open Spreadsheet"</strong> above the list of students. The app creates the spreadsheet if there is none yet</li>
+                <li><strong>Change the students in Excel</strong> and save the file there</li>
+                <li><strong>Go back to the app.</strong> It shows what was changed, and changes the class if you say yes</li>
+            </ol>
+            <ul>
+                <li>Every student needs at least a name, a surname or a preferred name</li>
+                <li>The photo path is optional. In Windows, right-click the photo (with Shift), choose "Copy as path" and paste it into the cell</li>
+                <li>Students who stay in the class keep their seats. If you remove a row, the student leaves the class</li>
+                <li>Leave the column "Student ID" as it is. The app finds the students again with it</li>
+            </ul>
+
             <div class="tip">
                 <strong>Tips for adding photos:</strong><br>
                 • Use common image formats (JPG, PNG, etc.)<br>

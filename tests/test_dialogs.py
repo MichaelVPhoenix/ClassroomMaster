@@ -26,6 +26,13 @@ def test_student_dialog_needs_a_name(dialogs):
     assert dialog.result() != QDialog.Accepted and dialogs.kinds() == ["warning"]
 
 
+def test_student_dialog_accepts_a_preferred_name_alone():
+    dialog = StudentDialog()
+    dialog.preferred_name_edit.setText("Addie")
+    dialog.accept()
+    assert dialog.result() == QDialog.Accepted and dialog.get_student().get_full_name() == "Addie"
+
+
 def test_student_dialog_edits_an_existing_student():
     student = Student("Ada", "Lovelace", "Addie", "gone.jpg", "42")
     assert StudentDialog(student).get_student().to_dict() == student.to_dict()

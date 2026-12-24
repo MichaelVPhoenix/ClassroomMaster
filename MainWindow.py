@@ -1,17 +1,21 @@
 import contextlib
 import logging
 
-from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout,
+from PyQt5.QtCore import QEvent, Qt, QTimer
+from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                              QTabWidget, QDialog, QInputDialog, QMessageBox, QAction)
 
 import class_storage
 import room
+import spreadsheet
 from ClassTab import ClassTab
+from ExcelClassDialog import ExcelClassDialog
 from HelpDialog import HelpDialog
 from ImportClassDialog import ImportClassDialog
 from NewClassDialog import NewClassDialog
 from Student import Student
 from WelcomeTab import WelcomeTab
+from html_parser import HTMLClassParser
 
 
 class MainWindow(QMainWindow):
@@ -21,6 +25,10 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("ClassroomMaster Desktop - Seating Plan Manager")
         self.setGeometry(100, 100, 1200, 800)
         self.tab_widget = QTabWidget()
+        self.spreadsheet_timer = QTimer(self)  # so that the click that activates this window is over first
+        self.spreadsheet_timer.setSingleShot(True)
+        self.spreadsheet_timer.setInterval(200)
+        self.spreadsheet_timer.timeout.connect(self.check_spreadsheet)
         self.welcome_tab = WelcomeTab(self)
 
         class_storage.classes_folder().mkdir(parents=True, exist_ok=True)
@@ -39,6 +47,7 @@ class MainWindow(QMainWindow):
 
         self.tab_widget.setTabsClosable(True)
         self.tab_widget.tabCloseRequested.connect(self.close_class_tab)
+        self.tab_widget.currentChanged.connect(lambda index: self.spreadsheet_timer.start())
 
         # Add welcome tab as the first tab
         self.tab_widget.addTab(self.welcome_tab, "🏠 Home")
@@ -59,6 +68,10 @@ class MainWindow(QMainWindow):
         new_class_action.setShortcut('Ctrl+N')
         new_class_action.triggered.connect(self.new_class)
         file_menu.addAction(new_class_action)
+
+        excel_class_action = QAction('New Class from Excel', self)
+        excel_class_action.triggered.connect(self.new_class_from_excel)
+        file_menu.addAction(excel_class_action)
 
         open_class_action = QAction('Open Class', self)
         open_class_action.setShortcut('Ctrl+O')
@@ -130,6 +143,49 @@ class MainWindow(QMainWindow):
         except Exception as e:
             logging.error("Creating a class failed", exc_info=True)
             QMessageBox.critical(self, "Error", f"Failed to create new class: {str(e)}")
+
+    def new_class_from_excel(self):
+        """Create a class with the students of a spreadsheet."""
+        try:
+            dialog = ExcelClassDialog(self)
+            if dialog.exec_() != QDialog.Accepted:
+                return
+            students = {}
+            for row in dialog.content.rows:
+                spreadsheet.add_student(students, row)
+            rows, cols = (min(n, class_storage.MAX_GRID_SIZE)
+                          for n in HTMLClassParser.calculate_optimal_grid_size(len(students)))
+            class_name = dialog.class_name()
+            folder = class_storage.create(class_storage.ClassData(class_name, room.LAYOUTS["Rows"](rows, cols),
+                                                                  students=students))
+            self.open_class(folder)
+            self.statusBar().showMessage(f"Created class from Excel: {class_name} ({len(students)} students)")
+            unused = dialog.content.unused
+            QMessageBox.information(
+                self, "Class Created", f"Created class '{class_name}' with {len(students)} students."
+                + (f"\n\nNot used from the file: {spreadsheet.short_list(unused)}" if unused else "")
+                + spreadsheet.missing_photos(students.values())
+                + f"\n\nThe class now has a spreadsheet of its own. To change its students in Excel, click \"Open "
+                f"Spreadsheet\" in the class. Later changes in '{dialog.file.name}' do not reach the class.")
+        except Exception as e:
+            logging.error("Creating a class from a spreadsheet failed", exc_info=True)
+            QMessageBox.critical(self, "Error", f"The class could not be created:\n\n{e}")
+
+    def changeEvent(self, event):
+        """The user comes back to this window, maybe from Excel."""
+        super().changeEvent(event)
+        if event.type() == QEvent.ActivationChange and self.isActiveWindow():
+            self.spreadsheet_timer.start()
+
+    def check_spreadsheet(self):
+        """Was the spreadsheet of the class on the screen saved in Excel meanwhile?"""
+        class_tab = self.tab_widget.currentWidget()
+        if not isinstance(class_tab, ClassTab) or QApplication.activeModalWidget():  # when that closes, this window is active again
+            return
+        if QApplication.mouseButtons() != Qt.NoButton:  # a question now would take the release of the button
+            self.spreadsheet_timer.start()
+            return
+        class_tab.check_spreadsheet()
 
     def choose_class(self, title, question):
         """Let the user pick a saved class. Returns (text shown for it, folder), or None."""
@@ -298,6 +354,7 @@ class MainWindow(QMainWindow):
  • Export seating plans to PDF
  • Save and load class data
  • Importing classes from existing HTML
+ • Creating and editing classes in Excel
 
 
  Created for teachers who need a simple, efficient way to manage 
@@ -430,6 +487,9 @@ class MainWindow(QMainWindow):
         if folder:
             with contextlib.suppress(class_storage.ClassFileError):  # a damaged class can be replaced too
                 data.photo_folder_path = class_storage.load(folder).photo_folder_path
+            with contextlib.suppress(OSError):  # the students in its spreadsheet are replaced too, so do not ask about them
+                mark = spreadsheet.mark((folder / spreadsheet.FILE_NAME).read_bytes())
+                data.spreadsheet = {"mark": mark, "rows": None}
             old_tab = self.find_tab(folder)
             # If this fails halfway, the old tab knows the new files and can still save the old class again.
             class_storage.save(folder, data, old_tab.known_files if old_tab else None)

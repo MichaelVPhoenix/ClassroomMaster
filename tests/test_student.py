@@ -5,6 +5,8 @@ def test_full_name():
     assert Student("Ada", "Lovelace").get_full_name() == "Ada Lovelace"
     assert Student("Ada", "Lovelace", "Addie").get_full_name() == "Ada Lovelace (Addie)"
     assert Student("Ada", "Lovelace", "  ").get_full_name() == "Ada Lovelace"
+    assert Student("", "Lovelace").get_full_name() == "Lovelace" and Student("Ada").get_seat_name() == "Ada"
+    assert Student("", "", "Addie").get_full_name() == Student("", "", "Addie").get_seat_name() == "Addie"
 
 
 def test_missing_id_is_generated():

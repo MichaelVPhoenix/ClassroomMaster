@@ -143,7 +143,8 @@ class HTMLClassParser:
         """Get data for specific class"""
         return self.classes.get(class_name)
 
-    def calculate_optimal_grid_size(self, num_students: int) -> Tuple[int, int]:
+    @staticmethod
+    def calculate_optimal_grid_size(num_students: int) -> Tuple[int, int]:
         """Calculate optimal grid size for given number of students"""
         if num_students <= 0:
             return (1, 1)

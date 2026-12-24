@@ -5,6 +5,8 @@
 /*Set List*
 /*Tutor List*
 *.pdf
+*.xlsx
+*.xlsm
 *.log
 
 # Builds and caches
