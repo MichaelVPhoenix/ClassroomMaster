@@ -5,7 +5,7 @@ import random
 import pytest
 from PyQt5.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt
 from PyQt5.QtGui import (QColor, QContextMenuEvent, QDragMoveEvent, QDropEvent, QFocusEvent, QImage, QKeyEvent, QMouseEvent,
-                         QPainter, QPixmap, QWheelEvent)
+                         QPainter, QPixmap, QTransform, QWheelEvent)
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QMessageBox, QPushButton, QStyleOptionGraphicsItem
 
@@ -76,8 +76,9 @@ def test_layouts_have_no_desks_on_top_of_each_other(name, rows, cols):
 def test_layouts():
     assert room.LAYOUTS["Pairs"](1, 4) == TWO_ISLANDS
     assert room.LAYOUTS["Islands of 4"](3, 2) == [(0, 0), (0, 2), (2, 0), (2, 2), (5, 0), (5, 2)]
-    assert [col for _, col in room.LAYOUTS["Islands of 6"](1, 4)] == [0, 2, 4, 7]
     assert sorted(room.LAYOUTS["U-shape"](2, 3)) == [(0, 0), (0, 4), (2, 0), (2, 2), (2, 4)]
+    assert sorted(room.LAYOUTS["n-shape"](2, 3)) == [(0, 0), (0, 2), (0, 4), (2, 0), (2, 4)]
+    assert list(room.LAYOUTS) == ["Rows", "Pairs", "Islands of 4", "U-shape", "n-shape"]  # what the user can choose
 
 
 def test_free_place_fills_a_gap_before_it_starts_a_new_row():
@@ -163,13 +164,13 @@ def test_turned_desk_needs_more_space():
 
 @pytest.mark.parametrize("degrees", [15, -15, 45, 90])
 def test_turned_island_stays_together(degrees):
-    desks, angles = room.LAYOUTS["Islands of 6"](2, 3), {}
+    desks, angles = room.LAYOUTS["Rows"](2, 3), {}
     for step in range(1, 360 // abs(degrees) + 1):
         desks, angles = room.turned(desks, angles, degrees)
         assert all(room.is_free(desk, desks[:i], angles.get(desk, 0), angles) for i, desk in enumerate(desks))
         assert [angles.get(desk, 0) for desk in desks] == [step * degrees % 90] * 6 and len(set(desks)) == 6
         assert room.touches(desks[0], desks[1], angles) and not room.touches(desks[0], desks[4], angles)  # only a corner
-    assert angles == {} and desks == room.LAYOUTS["Islands of 6"](2, 3)
+    assert angles == {} and desks == room.LAYOUTS["Rows"](2, 3)
 
 
 def test_mixed_group_at_the_wall():
@@ -1243,6 +1244,19 @@ def random_actions(tab, seed, steps):
         start = random_.choice(view.desks).place
         drag(view, start, (start[0] + random_.randint(-4, 4), start[1] + random_.randint(-4, 4)))
 
+    def turn():
+        press(tab, "Desks")
+        view.show_whole_class()
+        some_desks()
+        middle, arm = view.handle().middle, view.handle().arm
+        for kind, degrees in ((QEvent.MouseButtonPress, 0), (QEvent.MouseMove, 40), (QEvent.MouseMove, random_.uniform(-180, 180))):
+            turn = QTransform().translate(middle.x(), middle.y()).rotate(degrees)
+            end = turn.map(QPointF(0, -arm)) - QPointF(STEP, STEP)
+            mouse(view, kind, end.y() / STEP, end.x() / STEP)
+        assert view.turning
+        mouse(view, QEvent.MouseButtonRelease, end.y() / STEP, end.x() / STEP)
+        assert not view.turning and not view.desks_in_the_air()
+
     def seat():
         if tab.students:
             tab.drop_student(random_.choice(sorted(tab.students)), *random_.choice(tab.desks))
@@ -1262,7 +1276,7 @@ def random_actions(tab, seed, steps):
     actions = [
         lambda: key(random_.choice([Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right])),
         lambda: key(Qt.Key_R, random_.choice([Qt.NoModifier, Qt.ShiftModifier])),
-        lambda: key(Qt.Key_Delete), mouse_drag, mouse_drag, lambda: view.add_desk(), lambda: view.add_desk(),
+        lambda: key(Qt.Key_Delete), mouse_drag, mouse_drag, turn, turn, lambda: view.add_desk(), lambda: view.add_desk(),
         lambda: view.set_floor((random_.randint(8, 30), random_.randint(8, 30))),
         lambda: view.use_places(*room.centred(room.LAYOUTS[random_.choice(list(room.LAYOUTS))](
             random_.randint(1, 3), random_.randint(1, 4)), view.floor)),

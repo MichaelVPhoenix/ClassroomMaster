@@ -44,10 +44,10 @@ ClassroomMaster Desktop is a PyQt5-based application designed to help educators 
 ### Desks
 The room is part of the class window. "Move: Students | Desks" above it decides what dragging moves. With "Desks" the desk tools appear. Every change is saved at once.
 - Set the width and depth of the room, from 1 to 50 desks
-- Start from a layout: rows, pairs, islands of 4 or 6, or a U-shape
+- Start from a layout: rows, pairs, islands of 4, a U-shape (open at the top) or an n-shape (open at the bottom)
 - Or copy the room of another class, with its size (without its students)
 - Drag desks, which snap into place in steps of half a desk, or move them with the arrow keys
-- Rotate a desk or a whole island by 15 degrees with "Rotate Left" and "Rotate Right", or Shift+R and R. Rotated desks move in steps of an eighth of a desk. Names and photos stay upright
+- Rotate a desk or a whole island in steps of 15 degrees: drag the round arrow above the selected desks, click "Rotate Left" or "Rotate Right", or press Shift+R or R. Rotated desks move in steps of an eighth of a desk. Names and photos stay upright
 - Double-click a desk to select its whole island, double-click the floor to add a desk
 - Remove desks
 - Students stay at their desk. The app asks before anyone loses a seat
@@ -102,6 +102,7 @@ project_root/
 ├── RoomPanel.py             # Controls around the room
 ├── RoomView.py              # The room on screen: mouse, keys, zoom, undo
 ├── DeskItem.py              # One desk
+├── RotateHandle.py          # The round arrow that rotates desks
 ├── seat_layout.py           # Places names and photos, on screen and in the PDF
 ├── room.py                  # Where desks stand, room size, ready-made layouts
 ├── Student.py               # Student data

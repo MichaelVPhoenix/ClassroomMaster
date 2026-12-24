@@ -133,7 +133,7 @@ def test_desks_at_an_angle_stay_on_the_page(open_tab, dialogs, monkeypatch):
             texts.append((args[-1], self.transform().isRotating()))
             super().drawText(*args)
 
-    desks, angles = room.moved(*room.turned(room.LAYOUTS["Islands of 6"](2, 3), {}, 30), 4, 4)
+    desks, angles = room.moved(*room.turned(room.LAYOUTS["Rows"](2, 3), {}, 30), 4, 4)
     student = Student("Ada", "Example", student_id="s0")
     class_storage.create(class_storage.ClassData("Room", desks, "", {"s0": student}, {desks[0]: "s0"}, angles=angles))
     monkeypatch.setattr(class_tab_module, "QPainter", RecordingPainter)

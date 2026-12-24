@@ -10,7 +10,7 @@ from RoomView import MAX_ZOOM, MIN_ZOOM, ZOOM_STEP, RoomView
 
 STUDENTS_HELP = "Drag a student to another seat, or click a student and then a seat. Ctrl + mouse wheel zooms."
 DESKS_HELP = ("Drag a desk to move it. Double-click a desk to select its whole island, or drag a frame around several desks. "
-              "Double-click the floor to add a desk. R or Shift+R rotates the selected desks. Students stay at their desk.")
+              "Double-click the floor to add a desk. Drag the round arrow at selected desks to rotate them. Students stay at their desk.")
 
 
 class RoomPanel(QWidget):

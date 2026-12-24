@@ -41,13 +41,18 @@ def _u_shape(rows, cols):
     return [desk for (row, col), desk in grid(rows, cols).items() if row == rows - 1 or col in (0, cols - 1)]
 
 
+def _n_shape(rows, cols):
+    """Open at the bottom."""
+    return [desk for (row, col), desk in grid(rows, cols).items() if row == 0 or col in (0, cols - 1)]
+
+
 # {name: function that returns the desks for a number of rows and columns}
 LAYOUTS = {
     "Rows": lambda rows, cols: list(grid(rows, cols).values()),
     "Pairs": lambda rows, cols: _blocks(rows, cols, rows, 2),
     "Islands of 4": lambda rows, cols: _blocks(rows, cols, 2, 2),
-    "Islands of 6": lambda rows, cols: _blocks(rows, cols, 2, 3),
     "U-shape": _u_shape,
+    "n-shape": _n_shape,
 }
 
 
@@ -164,6 +169,11 @@ def turned(desks, angles, degrees):
         places.append((tidy(middle_row + across * sin + down * cos), tidy(middle_col + across * cos - down * sin)))
     new_angles = {place: (angles.get(desk, 0) + degrees) % 90 for place, desk in zip(places, desks)}
     return places, {place: angle for place, angle in new_angles.items() if angle}
+
+
+def nearest_turn(degrees):
+    """The nearest number of degrees that desks can be turned by, from -180 to 165."""
+    return (math.floor(degrees / TURN + 0.5) * TURN + 180) % 360 - 180
 
 
 def whole_desks(length):

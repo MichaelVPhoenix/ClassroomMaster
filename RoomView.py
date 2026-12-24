@@ -7,6 +7,7 @@ from PyQt5.QtWidgets import QApplication, QFrame, QGraphicsItem, QGraphicsScene,
 
 import room
 from DeskItem import STEP, STUDENT_DRAG, DeskItem, drag_student
+from RotateHandle import RotateHandle, Turning, direction
 
 ARROWS = {Qt.Key_Up: (-1, 0), Qt.Key_Down: (1, 0), Qt.Key_Left: (0, -1), Qt.Key_Right: (0, 1)}
 MIN_ZOOM, MAX_ZOOM = 0.05, 3
@@ -43,9 +44,12 @@ class RoomView(QGraphicsView):
         self.undone = []  # the same for every step that undo() took back
         self.key_entry = None  # the entry of the history that belongs to the key that is held down
         self.pressed = None  # (desk or None, position) where the left button went down, until it is a click or a drag
+        self.turning = None  # what the user turns with the handle at the moment, see RotateHandle.py
+        self.is_handle_shown = False
         self.fitted = True  # does the zoom follow the size of the window?
         self.photos = {}  # {(path, time of the last change): (QPixmap, its width divided by its height) or None}
         self.setScene(QGraphicsScene(self))
+        self.scene().selectionChanged.connect(self.viewport().update)  # the handle is not an item of the scene
         self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         self.setFrameShape(QFrame.NoFrame)
         self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
@@ -79,6 +83,7 @@ class RoomView(QGraphicsView):
         """
         self.floor = floor
         self.pressed = None
+        self.turning = None
         for desk in self.desks:
             self.scene().removeItem(desk)
         self.desks = []
@@ -150,6 +155,16 @@ class RoomView(QGraphicsView):
         for row in range(1, self.floor[0]):
             painter.drawLine(QPointF(0, row * STEP), QPointF(floor.right(), row * STEP))
 
+    def drawForeground(self, painter, area):
+        """The handle to turn the selected desks."""
+        turning = self.turning
+        handle = turning.handle if turning else self.handle()
+        self.is_handle_shown = bool(handle)
+        if turning:
+            handle.paint(painter, turning.degrees, not turning.problem)
+        elif handle:
+            handle.paint(painter)
+
     # --- students or desks ---
 
     def set_moving_desks(self, moving_desks):
@@ -157,6 +172,8 @@ class RoomView(QGraphicsView):
         centre = self.mapToScene(self.viewport().rect().center())
         self.moving_desks = moving_desks
         self.pressed = None
+        self.stop_turning()
+        self.viewport().unsetCursor()
         self.setDragMode(QGraphicsView.RubberBandDrag if moving_desks else QGraphicsView.NoDrag)
         for desk in self.desks:
             desk.setSelected(False)
@@ -218,9 +235,16 @@ class RoomView(QGraphicsView):
         if self.fitted:
             self.fit()
 
+    def scrollContentsBy(self, dx, dy):
+        super().scrollContentsBy(dx, dy)
+        if self.is_handle_shown:
+            self.viewport().update()  # the handle stays in the visible part
+
     def wheelEvent(self, event):
         """With Ctrl, zoom to the desk under the mouse. Without it, scroll."""
-        if event.modifiers() & Qt.ControlModifier:
+        if self.turning:  # otherwise the mouse would point at another angle than the one that is shown
+            event.accept()
+        elif event.modifiers() & Qt.ControlModifier:
             if QApplication.mouseButtons() == Qt.NoButton:  # a desk may be in the air
                 self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
                 self.set_zoom(self.zoom() * ZOOM_STEP ** (event.angleDelta().y() / 120))
@@ -295,25 +319,37 @@ class RoomView(QGraphicsView):
         if not desks:
             self.message.emit("Click the desks to rotate first.")
             return
+        places, angles, problem = self.turned(desks, degrees)
+        if not problem:
+            self.rearrange(desks, places, angles)
+        self.message.emit(problem)
+
+    def turned(self, desks, degrees):
+        """(places, angles, "" or why it is impossible) of these desks, turned together and pushed away from the walls."""
         places, angles = room.turned([desk.place for desk in desks], self.angles(), degrees)
         if any(needed > length + room.TOLERANCE for needed, length in zip(room.size(places, angles), self.floor)):
-            self.message.emit("The room is too small to rotate these desks.")
-        elif self.rearrange(desks, *room.moved(places, angles, *room.shift(places, angles, self.floor))):
-            self.message.emit("")
-        else:
-            self.message.emit("There is not enough space to rotate. Move the desks away from the others first.")
+            return places, angles, "The room is too small to rotate these desks."
+        places, angles = room.moved(places, angles, *room.shift(places, angles, self.floor))
+        if not self.is_free(desks, places, angles):
+            return places, angles, "There is not enough space to rotate. Move the desks away from the others first."
+        return places, angles, ""
+
+    def is_free(self, desks, places, angles):
+        """Can these desks stand at these places and angles, without the others being in the way?"""
+        others = [desk.place for desk in self.desks if desk not in desks]
+        old_angles = self.angles()
+        return all(room.is_free(place, others, angles.get(place, 0), old_angles) for place in places)
 
     def rearrange(self, desks, places, angles):
         """Let these desks stand at new places and angles. If other desks are in the way, they go back. Returns whether it worked."""
-        others = [desk.place for desk in self.desks if desk not in desks]
-        old_angles = self.angles()
-        possible = all(room.is_free(place, others, angles.get(place, 0), old_angles) for place in places)
+        possible = self.is_free(desks, places, angles)
         old = [(desk.place, desk.angle) for desk in desks]
         new = [(place, angles.get(place, 0)) for place in places] if possible else old
         if new != old:
             self.remember()
         for desk, (place, angle) in zip(desks, new):
             desk.put(place, angle)
+        self.viewport().update()  # the handle moves too
         if new != old:
             self.number_desks()
             self.changed.emit()
@@ -396,13 +432,87 @@ class RoomView(QGraphicsView):
         )
         return reply == QMessageBox.Yes
 
+    # --- the handle to turn desks ---
+
+    def handle(self):
+        """The RotateHandle at the selected desks. None without any, and while they are moved."""
+        desks = self.selected() if self.moving_desks else []
+        if not desks or self.desks_in_the_air():
+            return None
+        places = [desk.place for desk in desks]
+        top, left, bottom, right = room.box(places, self.angles())
+        box = QRectF(left * STEP, top * STEP, (right - left) * STEP, (bottom - top) * STEP)
+        visible = self.mapToScene(self.viewport().rect()).boundingRect()
+        return RotateHandle.at(self.middle_of(places), box, visible, self.zoom())
+
+    @staticmethod
+    def middle_of(places):
+        """The point in the scene around which room.turned() turns these desks."""
+        row, col = (sum(numbers) / len(places) + room.DESK / 2 for numbers in zip(*places))
+        return QPointF(col * STEP, row * STEP)
+
+    def is_on_handle(self, position):
+        handle = self.handle()
+        return bool(handle) and handle.is_hit(self.mapToScene(position))
+
+    def start_turning(self, position):
+        handle = self.handle()
+        start = direction(handle.middle, self.mapToScene(position))
+        if start is not None:
+            self.turning = Turning(handle, self.selected(), start)
+            self.viewport().setCursor(Qt.ClosedHandCursor)
+
+    def turn_to(self, position):
+        """Show the desks as they would stand if the mouse button was released here. Nothing is changed yet."""
+        turning = self.turning
+        now = direction(turning.centre, self.mapToScene(position))
+        degrees = turning.degrees if now is None else room.nearest_turn(now - turning.start)
+        if degrees == turning.degrees:
+            return
+        turning.degrees, turning.has_turned = degrees, True
+        places, angles, turning.problem = self.turned(turning.desks, degrees)
+        for desk, place in zip(turning.desks, places):
+            desk.show_at(place, angles.get(place, 0))
+        turning.handle.middle = self.middle_of(places)
+        self.message.emit(turning.problem or f"Rotate {'left' if degrees < 0 else 'right'} by {abs(degrees)}°")
+        self.viewport().update()
+
+    def stop_turning(self):
+        """The desks go back to where they were. Returns what was known about the turning, or None."""
+        turning, self.turning = self.turning, None
+        if turning:
+            for desk in turning.desks:
+                desk.put(desk.place, desk.angle)
+            self.viewport().unsetCursor()
+            self.viewport().update()
+            self.message.emit("")
+        return turning
+
+    def finish_turning(self, event):
+        """The mouse button was released."""
+        self.turn_to(event.pos())
+        turning = self.stop_turning()
+        if turning.degrees:
+            self.rotate_selected(turning.degrees)
+        elif not turning.has_turned:
+            if self.itemAt(event.pos()):  # the handle can cover a desk: a click is for that one
+                super().mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, event.localPos(), event.screenPos(),
+                                                    Qt.LeftButton, Qt.LeftButton, event.modifiers()))
+                super().mouseReleaseEvent(event)
+            else:
+                self.message.emit("Drag the round arrow to rotate the selected desks.")
+
     # --- mouse and keyboard ---
 
     def mousePressEvent(self, event):
         if event.button() != Qt.LeftButton:
             return
         if self.moving_desks:
-            super().mousePressEvent(event)
+            self.stop_turning()
+            if self.is_on_handle(event.pos()):
+                self.start_turning(event.pos())
+            else:
+                super().mousePressEvent(event)
         else:
             self.pressed = self.itemAt(event.pos()), event.pos()
 
@@ -410,6 +520,12 @@ class RoomView(QGraphicsView):
         """With the button held down, moving the mouse a little starts to drag the student."""
         if not event.buttons() & Qt.LeftButton:
             self.pressed = None  # let go over a message box, for example
+            self.stop_turning()
+            if self.moving_desks:
+                self.viewport().setCursor(Qt.OpenHandCursor if self.is_on_handle(event.pos()) else Qt.ArrowCursor)
+        if self.turning:
+            self.turn_to(event.pos())
+            return
         if self.pressed:
             desk, position = self.pressed
             if (desk and desk.student_id
@@ -418,13 +534,18 @@ class RoomView(QGraphicsView):
                 drag_student(self.viewport(), desk.student_id)
                 return
         super().mouseMoveEvent(event)
+        if self.moving_desks and self.is_handle_shown != bool(self.handle()):
+            self.viewport().update()  # it disappears while the desks are moved
 
     def mouseReleaseEvent(self, event):
         if event.button() != Qt.LeftButton:
             return
-        if self.moving_desks:
+        if self.turning:
+            self.finish_turning(event)
+        elif self.moving_desks:
             super().mouseReleaseEvent(event)
             self.drop_desks()
+            self.viewport().update()  # the handle is there again, also if no desk has moved in the end
         elif self.pressed:
             (desk, _), self.pressed = self.pressed, None
             if self.itemAt(event.pos()) is desk:
@@ -437,15 +558,17 @@ class RoomView(QGraphicsView):
         """A message box or another window can appear while the button is down, and takes the release of the button."""
         super().focusOutEvent(event)
         self.pressed = None
+        self.stop_turning()
         if self.scene().mouseGrabberItem():
             # Qt forgets where the drag began only when the button is released. The next drag would start from there.
             super().mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, QPointF(), Qt.LeftButton, Qt.NoButton,
                                                   Qt.NoModifier))
         for desk in self.desks_in_the_air():
             desk.put(desk.place, desk.angle)
+        self.viewport().update()
 
     def desks_in_the_air(self):
-        return [desk for desk in self.desks if desk.pos() != QPointF(desk.place[1] * STEP, desk.place[0] * STEP)]
+        return [desk for desk in self.desks if desk.is_in_the_air()]
 
     def drop_desks(self):
         """Qt moves the desks while the mouse button is down. Afterwards they snap into place."""
@@ -457,6 +580,9 @@ class RoomView(QGraphicsView):
     def mouseDoubleClickEvent(self, event):
         """On a desk: select its whole island. On the floor: add a desk."""
         if event.button() != Qt.LeftButton or not self.moving_desks:
+            return
+        if self.is_on_handle(event.pos()):  # grabbed again at once
+            self.start_turning(event.pos())
             return
         clicked = self.itemAt(event.pos())
         if clicked is None:

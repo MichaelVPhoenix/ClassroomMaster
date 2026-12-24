@@ -13,6 +13,7 @@ A PyQt5 desktop app without a database or network access. Each class is a folder
 | `RoomPanel.py` | `RoomPanel`: the canvas with the controls around it ("Move: Students / Desks", desk tools, Undo, Redo, zoom) |
 | `RoomView.py` | `RoomView`: the canvas with the room. Mouse, keys, zoom, changes of the desks, undo and redo |
 | `DeskItem.py` | `DeskItem`: draws one desk with its student or number. Also `drag_student()` |
+| `RotateHandle.py` | `RotateHandle`: the frame and round arrow at selected desks, their place and painting. `Turning`: what is known while the arrow is dragged. `direction()` |
 | `room.py` | Places and angles of desks, size of the floor: layouts, free places, touching and rotating desks, centring. No window code |
 | `PdfDialog.py` | Asks for the page of the PDF: orientation and paper |
 | `seat_layout.py` | Where the name, photo or number goes inside a seat, also in a rotated desk. Used by the PDF (`SeatLayout`, `common_size()`) and the screen (`ScreenSeatLayout`) |
@@ -28,6 +29,7 @@ A PyQt5 desktop app without a database or network access. Each class is a folder
 ClassroomMaster -> MainWindow -> WelcomeTab
                               -> ClassTab -> StudentDialog -> Student
                                           -> RoomPanel -> RoomView -> DeskItem -> seat_layout
+                                                               -> RotateHandle
                                           -> PdfDialog
                                           -> seat_layout
                               -> NewClassDialog, HelpDialog
@@ -91,6 +93,7 @@ classes/<class name made safe for Windows, with " (2)" and so on if taken>/
 5. **Mouse:** "Move: Students" or "Desks" (`set_moving_desks()`) decides what dragging moves. `StudentList` and `RoomView` start a student drag, `RoomView` receives it, `ClassTab.drop_student()` seats or swaps. Drags from other programs are ignored. Desks are moved by Qt while the button is down, then `drop_desks()` snaps them into place.
    - Trap: a message box or another window can take the release of the mouse button. `focusOutEvent()` therefore sends the scene a made-up release. Without it Qt keeps the old start positions, and the next drag starts from there.
 6. **Desk tools:** Layouts are put in the middle of the floor, which grows if needed. Copying another class reads its desks, angles and room size with `class_storage.load()`. Desks move in half desks (`shift()` in `room.py`), rotated ones in eighths of a desk (`room.FINE_STEP`). "Rotate" turns the selected desks around their middle by 15 degrees (`room.TURN`, `turned()`).
+   - **Round arrow:** `RoomView.handle()` gives a `RotateHandle` for the selected desks, painted in `drawForeground()`. It is not an item of the scene. Dragging it runs `start_turning()`, `turn_to()` and `finish_turning()`. `room.nearest_turn()` gives the step of 15 degrees. While dragging, `DeskItem.show_at()` only shows the desks turned (`shown_angle`), their place and angle stay. On release, `rotate_selected()` does the change once. `stop_turning()` puts the desks back if something else happens.
 7. **Zoom:** the whole class is fitted into the window until the user zooms (`RoomView.fitted`). "Whole Class" switches that on again. While students are moved only the part of the floor with desks is shown, otherwise the whole floor.
 8. **Save:** almost every change calls `save_class_data()`, which uses `class_storage.save()`. Closing a tab saves again. Wrong data in memory reaches the disk at once.
 9. **Changed by another program:** before saving, `save_class_data()` compares the files on disk (`class_storage.read_files()`) with what the tab last read or wrote. If they differ, `may_replace_changed_files()` decides. With nothing new in the app, the files are kept and `MainWindow.reload_class()` replaces the tab with a freshly loaded one. Otherwise, or if the files are damaged or missing, the user is asked. The reload waits until open dialogs are closed.

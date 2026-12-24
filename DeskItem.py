@@ -1,4 +1,4 @@
-from PyQt5.QtCore import QMimeData, QRectF, Qt
+from PyQt5.QtCore import QMimeData, QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QDrag, QPen
 from PyQt5.QtWidgets import QGraphicsItem, QStyle
 
@@ -30,6 +30,7 @@ class DeskItem(QGraphicsItem):
     def __init__(self, place, angle=0):
         super().__init__()
         self.angle = 0
+        self.shown_angle = 0  # another one than angle only while the user turns the desk
         self.number = 0  # what the user sees
         self.student_id = None  # None for an empty desk
         self.name = ""
@@ -43,8 +44,13 @@ class DeskItem(QGraphicsItem):
     def put(self, place, angle):
         """Let the desk stand at this (row, col) and angle, see room.py."""
         self.place = place
-        if angle != self.angle:
-            self.angle = angle
+        self.angle = angle
+        self.show_at(place, angle)
+
+    def show_at(self, place, angle):
+        """Only show the desk there. It still belongs to its old place."""
+        if angle != self.shown_angle:
+            self.shown_angle = angle
             self.contents = None
         self.setRotation(angle)
         self.setPos(place[1] * STEP, place[0] * STEP)
@@ -72,6 +78,10 @@ class DeskItem(QGraphicsItem):
             self.highlighted = highlighted
             self.update()
 
+    def is_in_the_air(self):
+        """Is the user moving or turning it right now?"""
+        return self.shown_angle != self.angle or self.pos() != QPointF(self.place[1] * STEP, self.place[0] * STEP)
+
     def look(self):
         if self.highlighted or self.isSelected():
             return SELECTED
@@ -91,9 +101,9 @@ class DeskItem(QGraphicsItem):
 
         # Names and photos stay upright, also if the desk stands at an angle.
         painter.translate(self.boundingRect().center())
-        painter.rotate(-self.angle)
+        painter.rotate(-self.shown_angle)
         if self.contents is None:
-            layout = ScreenSeatLayout(0, 0, SIDE, self.angle, 6)
+            layout = ScreenSeatLayout(0, 0, SIDE, self.shown_angle, 6)
             if self.student_id:
                 self.contents = layout.place_name(painter, self.name, self.photo[1] if self.photo else None)
             else:
