@@ -6,7 +6,7 @@
 
 **Newest: a round arrow to rotate desks, and an n-shape layout.** Under "Move: Desks", drag the arrow above the selected desks to turn them in steps of 15 degrees.
 The new "n-shape" layout is open at the bottom. "Islands of 6" is no longer offered. Saved classes keep their desks.
-It is on the branch `rotate-handle`, **not yet in `master`**. `ClassroomMaster.exe` has it.
+It is in `master` and in `ClassroomMaster.exe`.
 It is tested automatically, **not yet tried with a real mouse**.
 
 **Before that: classes from Excel.** "New Class from Excel" makes a class from a spreadsheet, and "Open Spreadsheet" lets you change the students of any class in Excel.
@@ -18,7 +18,7 @@ The "Edit Room" button and its window are gone. "Move: Students | Desks" above t
 There are now "Undo" and "Redo" (Ctrl+Z, Ctrl+Y) and a zoom.
 It is tested automatically, **not yet tried by hand**.
 
-`ClassroomMaster.exe` (here and in `dist/`) has all of this. It was built on 2026-12-24 at 01:35 from the code on the branch `rotate-handle`.
+`ClassroomMaster.exe` (here and in `dist/`) has all of this. It was built on 2026-12-24 at 01:35 from the code that is now in `master`.
 It was tried in a real window with made-up classes, with no errors in the log: HTML import, opening an old class, random arrangement,
 layout, room size, adding, moving and rotating desks, undo and redo, zoom, PDF and closing.
 The desk was dragged with mouse messages sent to the window. **A real mouse, and dragging students, are not yet tried in the `.exe`.**
@@ -47,8 +47,8 @@ Delete them when the new one has proved itself.
 
 | | |
 |---|---|
-| Last update on `master` | 2026-12-24 (classes from Excel) |
-| Tests | 702 pass, no failures (on `rotate-handle`, with the round arrow and the n-shape) |
+| Last update on `master` | 2026-12-24 (round arrow and n-shape) |
+| Tests | 702 pass, no failures (with the round arrow and the n-shape) |
 | Open bugs | none known, see [KNOWN_ISSUES.md](KNOWN_ISSUES.md) |
 
 ## Is the data safe?
@@ -125,7 +125,7 @@ Excel removes leading zeros from student IDs ("00123" becomes "123"). The app no
 
 ## Next steps
 
-1. Try the round arrow and the n-shape with a real mouse in the new `.exe`. Then merge `rotate-handle` into `master`.
+1. Try the round arrow and the n-shape with a real mouse in the new `.exe`.
 2. Try "Open Spreadsheet" and "New Class from Excel" yourself.
 3. Export one of your classes to PDF and print it, to check the names.
 4. Try the new class window with a real mouse: both "Move" modes, rotating, room size, Undo and Redo, zoom, drag and drop, and the PDF page window.
